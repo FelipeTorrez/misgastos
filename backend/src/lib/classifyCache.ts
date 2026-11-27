@@ -5,6 +5,10 @@
  * Clave = normalizeMerchant(merchant), así "Payu Uber", "PAYU UBER" y
  * "Payu Uber Las Condes CHL" comparten la misma entrada.
  *
+ * El cache es de módulo (un solo proceso Fastify): los llamadores deben
+ * componer la clave con `scopedKey(userId, merchant)` para que la
+ * clasificación de un usuario no se filtre a otro ni la invalide.
+ *
  * Solo se guarda lo reutilizable del AgentOutput (category, merchant,
  * payment_method, direction, is_recurring_candidate, confidence).
  * NUNCA amount/date: son del movimiento actual y se toman del parser.
@@ -34,6 +38,11 @@ const entries = new Map<string, Entry>();
 
 function keyOf(raw: string | null | undefined): string {
   return normalizeMerchant(raw);
+}
+
+/** Clave con ámbito de usuario: evita compartir entradas entre usuarios. */
+export function scopedKey(userId: string, merchant: string | null | undefined): string {
+  return `${userId}|${normalizeMerchant(merchant)}`;
 }
 
 /** Hit → valor cacheado; miss o expirado → undefined. `now` inyectable para tests. */

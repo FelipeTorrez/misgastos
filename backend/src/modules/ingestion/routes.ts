@@ -6,7 +6,7 @@ import { enrichPending } from "./pending.js";
 import { isDuplicate, betterClassificationPatch, dedupKey } from "./dedup.js";
 import { mockStore } from "../../lib/mockStore.js";
 import { normalizeMerchant, findBestRuleMatch, isPaymentProcessor } from "../../lib/merchantNorm.js";
-import { get as classifyCacheGet, set as classifyCacheSet } from "../../lib/classifyCache.js";
+import { get as classifyCacheGet, set as classifyCacheSet, scopedKey } from "../../lib/classifyCache.js";
 import { allowlistHit } from "./allowlist.js";
 import { inferDirection } from "../../ai/prompts/agente-financiero.js";
 import { resolveType, resolveStatus } from "./classify.js";
@@ -117,7 +117,7 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
     // Paso 2a: cache por comercio — si ya se clasificó con alta confianza,
     // reutilizar sin instanciar el provider (ahorra cupo del LLM).
     if (p.merchant) {
-      const cached = classifyCacheGet(p.merchant);
+      const cached = classifyCacheGet(scopedKey(userId, p.merchant));
       if (cached) {
         aiFromCache = true;
         ai = {
@@ -213,7 +213,7 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
     // Poblar cache en miss: solo clasificaciones reutilizables de alta
     // confianza, sin fallback y de transacción real. NUNCA amount/date.
     if (!aiFromCache && ai && ai.is_transaction !== false && ai.confidence >= 0.9 && !(ai as any).provider_fallback && ai.merchant && ai.merchant !== "Desconocido") {
-      classifyCacheSet(ai.merchant, {
+      classifyCacheSet(scopedKey(userId, ai.merchant), {
         category: ai.category,
         merchant: ai.merchant,
         payment_method: ai.payment_method,
