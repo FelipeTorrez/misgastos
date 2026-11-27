@@ -18,7 +18,8 @@ export interface ClassificationAudit {
   requierenRevision: number;
 }
 
-const SIN_CLASIFICAR = new Set(["ai_error", "no_amount", "ai_guard"]);
+/** Sources que cuentan como clasificación "válida"; todo lo demás cae en sinClasificar. */
+const CONOCIDOS = new Set(["ai", "ai_cache", "rule", "fallback", "manual"]);
 
 function norm(tx: AuditTx): { source?: string | null; confidence?: number | null } {
   return {
@@ -30,6 +31,7 @@ function norm(tx: AuditTx): { source?: string | null; confidence?: number | null
 /**
  * Agregado de procedencia de la clasificación.
  * Reusa needsAudit/confidenceBand de classification.ts.
+ * sinClasificar incluye null y cualquier source desconocido (parser, ai_error, ...).
  */
 export function classificationAudit(txs: AuditTx[]): ClassificationAudit {
   const list = Array.isArray(txs) ? txs : [];
@@ -48,7 +50,7 @@ export function classificationAudit(txs: AuditTx[]): ClassificationAudit {
     else if (src === "rule") rule++;
     else if (src === "ai_cache") aiCache++;
     else if (src === "fallback") fallback++;
-    if (!src || SIN_CLASIFICAR.has(src)) sinClasificar++;
+    if (!src || !CONOCIDOS.has(src)) sinClasificar++;
     if (confidenceBand(n.confidence) === "baja") bajaConfianza++;
     if (needsAudit(n)) requierenRevision++;
   }
@@ -62,6 +64,33 @@ export function classificationAudit(txs: AuditTx[]): ClassificationAudit {
     sinClasificar,
     bajaConfianza,
     requierenRevision,
+  };
+}
+
+export interface AuditBuckets {
+  pctIA: number;
+  reglas: number;
+  manual: number;
+  sinClasificar: number;
+  revisar: number;
+  total: number;
+}
+
+/**
+ * Buckets listos para la tarjeta de calidad. Cada tx cae en exactamente uno:
+ * ai/ai_cache → IA, rule → reglas, manual → manual, fallback/sinClasificar → resto.
+ * manual es el residuo para no alterar la forma de ClassificationAudit.
+ */
+export function auditBuckets(a: ClassificationAudit): AuditBuckets {
+  const porIA = a.ai + a.aiCache;
+  const manual = Math.max(0, a.total - porIA - a.rule - a.fallback - a.sinClasificar);
+  return {
+    pctIA: a.total > 0 ? Math.round((porIA / a.total) * 100) : 0,
+    reglas: a.rule,
+    manual,
+    sinClasificar: a.sinClasificar,
+    revisar: a.requierenRevision,
+    total: a.total,
   };
 }
 

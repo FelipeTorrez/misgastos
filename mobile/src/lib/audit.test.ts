@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classificationAudit, reviewQueue } from "./audit";
+import { auditBuckets, classificationAudit, reviewQueue } from "./audit";
 
 describe("classificationAudit", () => {
   it("mezcla de sources y confidences", () => {
@@ -54,6 +54,46 @@ describe("classificationAudit", () => {
     expect(a.total).toBe(2);
     expect(a.sinClasificar).toBe(1);
     expect(a.requierenRevision).toBe(1);
+  });
+
+  it("source desconocido (parser) cae en sinClasificar", () => {
+    const a = classificationAudit([
+      { source: "parser", confidence: null },
+      { source: "desconocido", confidence: 0.9 },
+      { source: null, confidence: null },
+    ]);
+    expect(a.total).toBe(3);
+    expect(a.sinClasificar).toBe(3);
+  });
+});
+
+describe("auditBuckets", () => {
+  it("5 txs mixtas → buckets coherentes y suma = total", () => {
+    const a = classificationAudit([
+      { source: "ai", confidence: 0.95 },
+      { source: "rule", confidence: 1 },
+      { source: "manual", confidence: 1 },
+      { source: "fallback", confidence: null },
+      { source: "parser", confidence: null },
+    ]);
+    const b = auditBuckets(a);
+    expect(b.total).toBe(5);
+    expect(b.pctIA).toBe(20);
+    expect(b.reglas).toBe(1);
+    expect(b.manual).toBe(1);
+    expect(b.sinClasificar).toBe(1);
+    expect(a.ai + a.aiCache + a.rule + a.fallback + b.manual + b.sinClasificar).toBe(b.total);
+  });
+
+  it("lista vacía → pctIA 0 sin división por cero", () => {
+    expect(auditBuckets(classificationAudit([]))).toEqual({
+      pctIA: 0,
+      reglas: 0,
+      manual: 0,
+      sinClasificar: 0,
+      revisar: 0,
+      total: 0,
+    });
   });
 });
 
