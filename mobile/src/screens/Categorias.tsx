@@ -11,7 +11,7 @@ import { Amount } from "../components/ui/Amount";
 import { DonutChart } from "../components/ui/DonutChart";
 import { buildDonutSegments } from "../lib/donut";
 import { UNCATEGORIZED_KEY, withUncategorized } from "../lib/distribution";
-import { classificationAudit } from "../lib/audit";
+import { auditBuckets, classificationAudit } from "../lib/audit";
 import { fmtCLP } from "../lib/format";
 
 export function toTitleCase(s: string) {
@@ -41,10 +41,7 @@ export function Categorias({ txs, cats, byCat, onSelectCategory, txsTruncated }:
   const donutSegments = buildDonutSegments(donutItems);
   const byId = new Map(withSpent.map(c => [c.id, c]));
   const recent = txs.slice().sort((a: any, b: any) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 5);
-  const audit = classificationAudit(txs ?? []);
-  const porIA = audit.ai + audit.aiCache;
-  const sinIA = audit.fallback + audit.sinClasificar;
-  const pctIA = audit.total > 0 ? Math.round((porIA / audit.total) * 100) : 0;
+  const audit = auditBuckets(classificationAudit(txs ?? []));
 
   return (
     <ScrollView style={s.bg} contentContainerStyle={{ padding: 16, paddingBottom: 96 }}>
@@ -145,15 +142,19 @@ export function Categorias({ txs, cats, byCat, onSelectCategory, txsTruncated }:
         <Text style={s.auditTitle}>Calidad de la clasificación</Text>
         <View style={s.auditRow}>
           <View style={s.auditCol}>
-            <Text style={s.auditNum}>{pctIA}%</Text>
+            <Text style={s.auditNum}>{audit.pctIA}%</Text>
             <Text style={s.auditLabel} numberOfLines={1}>Por IA</Text>
           </View>
           <View style={s.auditCol}>
-            <Text style={s.auditNum}>{sinIA}</Text>
-            <Text style={s.auditLabel} numberOfLines={1}>Sin IA</Text>
+            <Text style={s.auditNum}>{audit.reglas}</Text>
+            <Text style={s.auditLabel} numberOfLines={1}>Regla</Text>
           </View>
           <View style={s.auditCol}>
-            <Text style={s.auditNum}>{audit.requierenRevision}</Text>
+            <Text style={s.auditNum}>{audit.manual}</Text>
+            <Text style={s.auditLabel} numberOfLines={1}>Manual</Text>
+          </View>
+          <View style={s.auditCol}>
+            <Text style={s.auditNum}>{audit.revisar}</Text>
             <Text style={s.auditLabel} numberOfLines={1}>Revisar</Text>
           </View>
         </View>
@@ -209,7 +210,7 @@ const s = StyleSheet.create({
   auditTitle: { color: C.text, fontSize: 14, fontWeight: "700" },
   auditRow: { flexDirection: "row", marginTop: 10 },
   auditCol: { flex: 1, alignItems: "center" },
-  auditNum: { color: C.text, fontSize: 18, fontWeight: "800" },
+  auditNum: { color: C.text, fontSize: 16, fontWeight: "800" },
   auditLabel: { color: C.dim, fontSize: 11, marginTop: 2 },
   auditNote: { color: C.faint, fontSize: 11, textAlign: "center", marginTop: 8 },
   movMerchant: { color: C.text, fontWeight: "600", fontSize: 14 },
