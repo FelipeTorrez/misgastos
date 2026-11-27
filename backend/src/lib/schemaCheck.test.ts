@@ -67,7 +67,7 @@ describe("schemaCheck — aviso de columnas faltantes", () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it("error de red/excepción → ok:true, missing vacío y warning", async () => {
+  it("error de red/excepción → ok:false, unchecked con las 3 columnas y warning", async () => {
     const warn = vi.fn();
     const res = await checkSchema(
       stubClient(() => {
@@ -75,7 +75,25 @@ describe("schemaCheck — aviso de columnas faltantes", () => {
       }),
       { warn }
     );
-    expect(res).toEqual({ ok: true, missing: [] });
+    expect(res).toEqual({
+      ok: false,
+      missing: [],
+      unchecked: ["transactions.metadata", "transactions.dedup_key", "raw_events.metadata"],
+    });
     expect(warn).toHaveBeenCalledTimes(3); // una por columna requerida
+  });
+
+  it("401 'Invalid API key' → ok:false y unchecked (no se pudo verificar)", async () => {
+    const warn = vi.fn();
+    const res = await checkSchema(
+      stubClient(() => ({ error: { code: "401", message: "Invalid API key" } })),
+      { warn }
+    );
+    expect(res).toEqual({
+      ok: false,
+      missing: [],
+      unchecked: ["transactions.metadata", "transactions.dedup_key", "raw_events.metadata"],
+    });
+    expect(warn).toHaveBeenCalledTimes(3);
   });
 });
