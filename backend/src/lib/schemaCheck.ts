@@ -15,7 +15,7 @@ export const REQUIRED: RequiredTable[] = [
   { table: "raw_events", cols: ["metadata"] },
 ];
 
-export type SchemaCheckResult = { ok: boolean; missing: string[] };
+export type SchemaCheckResult = { ok: boolean; missing: string[]; unchecked?: string[] };
 
 // `any[]` para aceptar tanto un logger casero como el pino de Fastify.
 export type SchemaCheckLogger = { warn: (...args: any[]) => void };
@@ -28,9 +28,11 @@ const MISSING_SCHEMA_CODES = new Set(["42703", "PGRST204", "PGRST205"]);
  * Consulta cada columna requerida con `limit(1)`. Si falta, se acumula como
  * `tabla.columna` en `missing`.
  *
- * Ante un cliente nulo, un error de red o un error inesperado se devuelve
- * `{ ok: true, missing: [] }` con un warning: un fallo de verificación no es
- * evidencia de esquema roto y no debe pintar el health en rojo.
+ * Ante un error que no sea de esquema (401/403/red) o una excepción se acumula
+ * `tabla.columna` en `unchecked` con un warning y se sigue: no poder verificar
+ * no es lo mismo que estar sano, así que `ok` también exige `unchecked` vacío.
+ * Un cliente nulo sigue devolviendo `{ ok: true, missing: [] }` porque en ese
+ * caso (modo mock) la verificación no aplica.
  */
 export async function checkSchema(
   client: any,
@@ -42,6 +44,7 @@ export async function checkSchema(
   }
 
   const missing: string[] = [];
+  const unchecked: string[] = [];
 
   for (const { table, cols } of REQUIRED) {
     for (let i = 0; i < cols.length; i++) {
@@ -53,6 +56,7 @@ export async function checkSchema(
         error = res?.error ?? null;
       } catch (err: any) {
         log?.warn(`schemaCheck: no se pudo verificar ${table}.${col}: ${err?.message ?? err}`);
+        unchecked.push(`${table}.${col}`);
         continue;
       }
 
@@ -62,6 +66,7 @@ export async function checkSchema(
       if (!MISSING_SCHEMA_CODES.has(code)) {
         const detail = error.message ?? code ?? String(error);
         log?.warn(`schemaCheck: error inesperado verificando ${table}.${col}: ${detail}`);
+        unchecked.push(`${table}.${col}`);
         continue;
       }
 
@@ -76,5 +81,6 @@ export async function checkSchema(
     }
   }
 
-  return { ok: missing.length === 0, missing };
+  const ok = missing.length === 0 && unchecked.length === 0;
+  return unchecked.length > 0 ? { ok, missing, unchecked } : { ok, missing };
 }
