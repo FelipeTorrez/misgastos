@@ -4,6 +4,7 @@ import {
   set,
   del,
   clear,
+  scopedKey,
   __resetForTests,
   CLASSIFY_CACHE_TTL_MS,
   CLASSIFY_CACHE_MAX_ENTRIES,
@@ -87,6 +88,12 @@ describe("classifyCache — unidad", () => {
   it("defaults: TTL 7 días y max 500", () => {
     expect(CLASSIFY_CACHE_TTL_MS).toBe(7 * 24 * 60 * 60 * 1000);
     expect(CLASSIFY_CACHE_MAX_ENTRIES).toBe(500);
+  });
+
+  it("scopedKey: dos usuarios sobre el mismo comercio no comparten entrada", () => {
+    set(scopedKey("u1", "uber"), V);
+    expect(get(scopedKey("u2", "uber"))).toBeUndefined();
+    expect(get(scopedKey("u1", "uber"))).toEqual(V);
   });
 });
 

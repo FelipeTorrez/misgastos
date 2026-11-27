@@ -3,7 +3,7 @@ import { z } from "zod";
 import { supabase, getUserId, isMockMode } from "../../lib/supabase.js";
 import { mockStore } from "../../lib/mockStore.js";
 import { normalizeMerchant, findBestRuleMatch } from "../../lib/merchantNorm.js";
-import { del as classifyCacheDel } from "../../lib/classifyCache.js";
+import { del as classifyCacheDel, scopedKey } from "../../lib/classifyCache.js";
 import { monthBounds } from "../../lib/dateRange.js";
 import { TransactionsQuery, DateTimeQuery, UuidParam } from "../../lib/queryDates.js";
 import { replyDbError } from "../../lib/http.js";
@@ -175,7 +175,7 @@ export async function transactionRoutes(app: FastifyInstance) {
       // Al corregir categoría, una clasificación cacheada mala queda congelada:
       // invalidar para que la próxima ingesta de este comercio reclasifique.
       if (parsed.data.category_id && tx.merchant) {
-        classifyCacheDel(normalizeMerchant(tx.merchant));
+        classifyCacheDel(scopedKey(userId, tx.merchant));
       }
       // Learn rule on category correction (solo si update_rule !== false)
       if (updateRule && parsed.data.category_id && tx.merchant) {
@@ -205,7 +205,7 @@ export async function transactionRoutes(app: FastifyInstance) {
     if (error) return reply.status(400).send({ error: error.message });
     // Al corregir categoría, invalidar el cache de este comercio (ver rama mock).
     if (parsed.data.category_id && (data as any)?.merchant) {
-      classifyCacheDel(normalizeMerchant((data as any).merchant));
+      classifyCacheDel(scopedKey(userId, (data as any).merchant));
     }
     if (updateRule && parsed.data.category_id && data.merchant) {
       const norm = normalizeMerchant(data.merchant);
