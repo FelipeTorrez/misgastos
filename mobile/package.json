@@ -10,7 +10,7 @@
     "web": "expo start --web --port 8084 --clear",
     "web:export": "expo export --platform web",
     "serve": "serve dist -l 8084",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
   },
   "dependencies": {
     "@expo/metro-runtime": "~5.0.4",
