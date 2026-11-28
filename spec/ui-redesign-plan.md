@@ -54,6 +54,7 @@ El usuario pidió que la pantalla principal (mes + balance general) quede **fija
 ### Feature: filtro de ciclo de facturación (20→20) — ✅ implementado (web/back, 2026-09-03)
 - `PeriodPager` reemplaza a `MonthPager` (chevrons → `shiftCycle` en rango, `shiftMonth` en mes). `App.tsx` carga `/v1/settings` al abrir: default ciclo si activo, mes si no, `CyclePrompt` si nunca configurado.
 - Backend: `balance`/`transactions`/`budgets` con `from`/`to`; `budgets` prorrateados por días en rango; migración 006 `user_settings` + `GET/PUT /v1/settings`.
+- **Lectura honesta (2026-11-28)**: `GET /v1/budgets` devuelve **503 `{code:'db_unavailable'}`** si falla alguna de sus lecturas (antes 200 `[]` → "sin límites" falso). El cliente ya muestra `ErrorState` y conserva los datos previos.
 - Verificado: `171/171` (22 files), `tsc` 0. Migración 006 aplicada + **push → Railway autodeploy OK** (health prod `0.4.1-finan`).
 - **UX (2026-09-04)**: `PeriodPager` añade segmented **`Ciclo|Mes`** (volver a vista mensual con el ciclo activo); `DateRangePicker` header usa `monthLabel(month)` → nombre del mes (`Septiembre 2026`). Verificado on-device (`uiautomator`, APK release).
 

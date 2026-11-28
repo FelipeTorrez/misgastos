@@ -36,6 +36,7 @@ Seguridad, performance, backups, analytics, publicación TestFlight/Play Interna
 
 ## Feature transversal — Ciclo de facturación (20→20) ✅ (2026-09-03)
 - `GET/PUT /v1/settings` + tabla `user_settings` (migración 006). `balance`/`transactions`/`budgets` aceptan `from`/`to`; presupuestos **prorrateados por días** en rango. UI: `PeriodPager` (chevrons por ciclo + toggle `Ciclo|Mes` para volver a la vista mensual), `DateRangePicker` (calendario custom, sin deps nativas, header con nombre de mes), `CyclePrompt` (onboarding). Default: ciclo activo → ciclo actual; inactivo → mes; nunca configurado → prompt una vez. (UX toggle 2026-09-04).
+- **Lectura honesta (2026-11-28)**: si falla cualquiera de las 5 lecturas de `GET /v1/budgets`, responde **503 `{code:'db_unavailable'}`** (`readOr503` en `backend/src/modules/budgets/routes.ts`) en vez de 200 `[]`; la app muestra error y no ofrece copiar/heredar sobre límites que sí existen.
 
 ## Hito crítico §37
 INPUT "Compra $32.990 Lider tarjeta 1234" -> NORMALIZED -> AI/PARSER -> VALIDATED -> DB -> UI. Si esto funciona, el resto es agregar fuentes.

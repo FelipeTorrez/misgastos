@@ -1,6 +1,8 @@
 # HANDOFF — Contexto completo para continuar desarrollo
 
-> Última actualización: 2026-11-26 — **Pendientes: el filtro de vinculados ya no cuenta 237 eventos que sí tienen transacción** ✅ — backend `391/391` (43 files) · `tsc --noEmit` 0 · mobile sin cambios · **en el árbol de trabajo, sin commit ni push** (no se verificó prod: prohibido salir a la red/base en esta tarea). Ver §4 (-34).
+> Última actualización: 2026-11-28 — **Presupuesto: si falla la lectura, ya no dice "sin límites"** ✅ — backend `404/404` (44 files) · `tsc --noEmit` 0 · mobile sin cambios · **en el árbol de trabajo, sin commit ni push** (no se verificó prod: prohibido salir a la red/base en esta tarea). Ver §4 (-36).
+>
+> Anterior (2026-11-26) — **Pendientes: el filtro de vinculados ya no cuenta 237 eventos que sí tienen transacción** ✅ — backend `391/391` (43 files) · `tsc --noEmit` 0 · mobile sin cambios · **en el árbol de trabajo, sin commit ni push** (no se verificó prod: prohibido salir a la red/base en esta tarea). Ver §4 (-34).
 >
 > Anterior (2026-11-25 noche) — **Pendientes: los headers `x-pending-*` resumen la cola completa, no la página** ✅ — backend `386/386` (43 files) · `tsc --noEmit` 0 · mobile sin cambios · **en el árbol de trabajo, sin commit ni push**. Ver §4 (-33).
 >
@@ -31,7 +33,7 @@
 | Backend | Node.js + Fastify + tsx (watch) + Node 22 en Railway (prod), Zod para validación |
 | DB | Supabase (Postgres + RLS) — **conectada en cloud (proyecto bqnktrfwoxetbirrodmo), modo real activo** |
 | AI | Groq API (`qwen/qwen3.8-27b` actual, antes `llama-3.1-70b`) con fallback mock — **Groq real activo** |
-| Tests | Vitest — **391/391 passing** (43 files) · mobile `101/101` (12 files) · `mobile: tsc --noEmit` **0 errores** · `tests/ingestion.guard.test.ts` + `tests/agent-financiero.test.ts` + `src/modules/{settings,ranges}` |
+| Tests | Vitest — **404/404 passing** (44 files) · mobile `101/101` (12 files) · `mobile: tsc --noEmit` **0 errores** · `tests/ingestion.guard.test.ts` + `tests/agent-financiero.test.ts` + `src/modules/{settings,ranges}` |
 
 ### Estado de fases
 - ✅ Phase 0: Spec + ADRs 001–007 (`spec/`, `docs/decisions/`)
@@ -177,6 +179,12 @@ Durante la sesión del 25/08 hubo **OTRA IA/sesión editando este mismo repo sim
 ---
 
 ## 4. Cambios de la última sesión (lo más reciente primero)
+
+-36. **Presupuesto: un fallo de lectura ya no se disfraza de "sin límites" (eje 20→20 de MG-106)** — 2026-11-28:
+    - **El defecto.** `GET /v1/budgets` hacía sus cinco lecturas (`budgets` de ciclo, `transactions` del rango, `budgets` mensuales por tramo, `budgets` y `transactions` del mes) desestructurando solo `{ data }` (`routes.ts:43,61,115,190,193`). Con la base caída o la credencial rechazada, Supabase devolvía `{data:null,error}` y la ruta respondía **200 `[]`**: la pestaña Presupuesto decía "Aún no has definido límites" con los límites existiendo y ofrecía copiar/heredar encima. Misma clase de mentira que MG-106, ahora en el camino de lectura de presupuestos.
+    - **El fix.** Nuevo helper `readOr503()` en `backend/src/modules/budgets/routes.ts`: ejecuta la consulta, y si viene `error` responde con `replyDbError(reply, error)` → **503 `{code:'db_unavailable'}`** (y `22P02` sigue siendo 400) devolviendo `undefined` para cortar el handler. Las cinco lecturas del GET lo usan; el resto de la ruta (POST, carry-over, DELETE) no cambió. Mobile no se tocó: `useShellData.ts` ya convierte 503 en `error` sin pisar los datos previos (MG-008/MG-055).
+    - **Fuera de alcance (sigue abierto).** MG-091 también incluía `rules` y `settings`, que todavía devuelven 200 vacío ante un fallo de lectura; esta tarea solo cubrió `budgets`.
+    - **Verificación.** `backend/src/modules/budgets/routes.test.ts` +2 casos con el stub `db.error`: `?from=2026-10-20&to=2026-11-19` → **503** `{code:'db_unavailable'}` y `?month=2026-11` → **503** (antes 200 `[]`). Gate: backend **404/404** (44 files), `tsc --noEmit` 0. Sin red/base/prod.
 
 -35. **El health que mentía, el gate que podía pasar en vacío y dos hallazgos de auditoría** — 2026-11-27:
     - **MG-106 — `/health` decía `ok` con la base rechazando la credencial.** Reproducido por mí: con `SUPABASE_SERVICE_ROLE_KEY` inválida, `/health` respondía `{"status":"ok","schema":{"ok":true}}` mientras `/v1/budgets`, `/v1/rules` y `/v1/settings` devolvían **200 vacío** (transactions y balance sí daban 503). Dos causas: `supabase.ts:7` sustituía la key ausente por el literal `"service_role_key"` (arranca con credencial falsa en vez de fallar) y `schemaCheck.ts` devolvía `{ok:true}` ante *cualquier* error no-esquema, o sea "no pude verificar" se reportaba como "está bien". Ahora `SchemaCheckResult` tiene `unchecked[]`, `/health` pasa a `status:"degraded"` con la lista, y un `checkEnv()` puro aborta el **arranque en producción** solo si falta `SUPABASE_URL` o la key, o si vale el placeholder. Verificado: con key inválida `/health` → `degraded` + `unchecked: [3 columnas]`; con el placeholder → `config: entorno inválido` y exit 1 sin escuchar.
@@ -536,6 +544,7 @@ Durante la sesión del 25/08 hubo **OTRA IA/sesión editando este mismo repo sim
 ### U5 — Metas y presupuestos + Shell persistente ✅ 100% (validado on-device)
 - **Re-arquitectura**: shell con mes+balance hero fijos arriba, sub-tabs anidados, FAB global. Backend POST /v1/budgets fix manual upsert (partial indexes).
 - Sub-tab **Presupuestos**: "Metas y presupuestos / Límites mensuales por categoría" + pill **Configurar** + Sheet deslizable (solo tipo gasto) + input CLP + Guardar/Quitar + `SwipeRow` + tap-editar + "Copiar del mes anterior" (fetch `shiftMonth(-1)`). Barras `ok<70·warn70-99·over≥100`, Validado: fix rojo visible, swipe-borrar, copiar con mensajes, edición.
+- **Honestidad de lectura (2026-11-28)**: `GET /v1/budgets` responde **503 `db_unavailable`** si cualquiera de sus lecturas falla (`readOr503`), así que la pestaña muestra error y conserva los datos previos en vez de afirmar "no hay límites". Ver §4 (-36).
 - FAB global → `FabMenu` expandible Gasto/Ingreso (sin Transferencia, verificado), hero Total Gastos protagonista con Ingresos/Balance destacados.
 
 ### U6 — Pulido + IA sheet local ✅ 100% (build release instalado, verificado)
@@ -615,7 +624,7 @@ PLAN-dev-client-fix.md                        → análisis root cause native mo
 Invoke-RestMethod http://localhost:3000/health
 
 # 2. Tests verdes?
-powershell -ExecutionPolicy Bypass -Command "cd backend; npx vitest run"    # esperar: 43 files, 386 tests passed (incluye ingestion.guard + agent-financiero + settings/ranges + ingestion.pending)
+powershell -ExecutionPolicy Bypass -Command "cd backend; npx vitest run"    # esperar: 44 files, 404 tests passed (incluye ingestion.guard + agent-financiero + settings/ranges + ingestion.pending + budgets/routes)
 
 # 3. Flujo reglas funciona?
 Invoke-RestMethod -Uri http://localhost:3000/v1/rules -Method POST -Headers @{"Content-Type"="application/json"} -Body '{"merchant_normalized":"test","preferred_category_id":"00000000-0000-0000-0000-000000000001"}'

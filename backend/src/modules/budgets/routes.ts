@@ -1,9 +1,10 @@
-import { FastifyInstance } from "fastify";
+import { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { supabase, getUserId, isMockMode } from "../../lib/supabase.js";
 import { mockStore } from "../../lib/mockStore.js";
 import { monthBounds, monthOverlaps, rangeDays, currentMonthLocal, shiftMonths } from "../../lib/dateRange.js";
 import { BudgetsQuery, UuidParam } from "../../lib/queryDates.js";
+import { replyDbError } from "../../lib/http.js";
 import { planCarryOver } from "./carry.js";
 
 const CreateBudget = z.object({
@@ -17,6 +18,19 @@ const CarryOver = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), // inicio del ciclo nuevo
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 }).refine((d) => d.from <= d.to, { message: "from must be <= to", path: ["from"] });
+
+// Ejecuta una lectura y, si Supabase devuelve error, responde 503 {code:'db_unavailable'}
+// (replyDbError trata 22P02 como 400) y devuelve undefined para cortar el handler.
+// Sin esto, un fallo de lectura se confundía con "no hay presupuestos" y la UI ofrecía
+// copiar/heredar límites que en realidad ya existían.
+async function readOr503<T = any>(reply: FastifyReply, query: PromiseLike<{ data: T[] | null; error: any }>): Promise<T[] | undefined> {
+  const { data, error } = await query;
+  if (error) {
+    replyDbError(reply, error);
+    return undefined;
+  }
+  return data ?? [];
+}
 
 export async function budgetRoutes(app: FastifyInstance) {
   // Lista presupuestos del mes (o de un rango prorrateado) con spent calculado
@@ -40,8 +54,9 @@ export async function budgetRoutes(app: FastifyInstance) {
       if (isMockMode) {
         cycleBs = mockStore.listBudgets(userId, from).filter(b => b.period === "cycle");
       } else {
-        const { data: bs } = await supabase.from("budgets").select("*, categories(name, slug)").eq("user_id", userId).eq("month", from).eq("period", "cycle");
-        cycleBs = bs ?? [];
+        const bs = await readOr503(reply, supabase.from("budgets").select("*, categories(name, slug)").eq("user_id", userId).eq("month", from).eq("period", "cycle"));
+        if (bs === undefined) return;
+        cycleBs = bs;
       }
 
       // GET solo lectura: si el ciclo nuevo aún no tiene límites se devuelve [].
@@ -58,8 +73,9 @@ export async function budgetRoutes(app: FastifyInstance) {
       } else {
         const start = from;
         const toExcl = new Date(new Date(`${to}T00:00:00Z`).getTime() + 86400000).toISOString().slice(0, 10);
-        const { data: ts } = await supabase.from("transactions").select("amount, category_id, date, type, status").eq("user_id", userId).eq("type","expense").gte("date", start).lt("date", toExcl);
-        rangeTxs = ((ts ?? []) as any[]).filter(t => t.status !== "duplicate" && t.status !== "ignored");
+        const ts = await readOr503(reply, supabase.from("transactions").select("amount, category_id, date, type, status").eq("user_id", userId).eq("type","expense").gte("date", start).lt("date", toExcl));
+        if (ts === undefined) return;
+        rangeTxs = ts.filter(t => t.status !== "duplicate" && t.status !== "ignored");
       }
 
       // Items de ciclo: amount sin prorratear, spent del rango completo.
@@ -112,8 +128,9 @@ export async function budgetRoutes(app: FastifyInstance) {
         if (isMockMode) {
           monthBs = mockStore.listBudgets(userId, o.month).filter(b => (b.period ?? "monthly") === "monthly");
         } else {
-          const { data: bs } = await supabase.from("budgets").select("*, categories(name, slug)").eq("user_id", userId).eq("month", o.month).eq("period", "monthly");
-          monthBs = bs ?? [];
+          const bs = await readOr503(reply, supabase.from("budgets").select("*, categories(name, slug)").eq("user_id", userId).eq("month", o.month).eq("period", "monthly"));
+          if (bs === undefined) return;
+          monthBs = bs;
         }
         rawBudgets = rawBudgets.concat(monthBs);
         for (const b of monthBs as any[]) {
@@ -187,11 +204,13 @@ export async function budgetRoutes(app: FastifyInstance) {
         typeof t.date === "string" && t.date.startsWith(month.slice(0, 7))
       ).map(t => ({ amount: t.amount, category_id: t.category_id }));
     } else {
-      const { data: bs } = await supabase.from("budgets").select("*, categories(name, slug)").eq("user_id", userId).eq("month", month).eq("period", "monthly");
-      budgets = bs ?? [];
+      const bs = await readOr503(reply, supabase.from("budgets").select("*, categories(name, slug)").eq("user_id", userId).eq("month", month).eq("period", "monthly"));
+      if (bs === undefined) return;
+      budgets = bs;
       const { start, endExcl } = monthBounds(month.slice(0, 7));
-      const { data: ts } = await supabase.from("transactions").select("amount, category_id, type, status").eq("user_id", userId).eq("type","expense").gte("date", start).lt("date", endExcl);
-      txs = ((ts ?? []) as any[]).filter(t => t.status !== "duplicate" && t.status !== "ignored");
+      const ts = await readOr503(reply, supabase.from("transactions").select("amount, category_id, type, status").eq("user_id", userId).eq("type","expense").gte("date", start).lt("date", endExcl));
+      if (ts === undefined) return;
+      txs = ts.filter(t => t.status !== "duplicate" && t.status !== "ignored");
     }
     // calcular spent
     const byCat: Record<string, number> = {};

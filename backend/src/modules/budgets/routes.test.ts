@@ -407,3 +407,23 @@ describe("GET /v1/budgets from/to — merge ciclo + mensuales", () => {
     expect(res.statusCode).toBe(400);
   });
 });
+
+describe("GET /v1/budgets — fallo de lectura no se disfraza de 'sin límites'", () => {
+  it("db.error en ?from/to => 503 {code:'db_unavailable'}", async () => {
+    db.error = { message: "db down" };
+    const app = Fastify();
+    await app.register(budgetRoutes);
+    const res = await app.inject({ method: "GET", url: "/v1/budgets?from=2026-10-20&to=2026-11-19" });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ code: "db_unavailable" });
+  });
+
+  it("db.error en ?month => 503 en vez de []", async () => {
+    db.error = { message: "db down" };
+    const app = Fastify();
+    await app.register(budgetRoutes);
+    const res = await app.inject({ method: "GET", url: "/v1/budgets?month=2026-11" });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ code: "db_unavailable" });
+  });
+});
