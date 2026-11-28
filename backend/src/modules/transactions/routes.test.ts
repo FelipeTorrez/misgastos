@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import Fastify from "fastify";
 
 const { db } = vi.hoisted(() => {
-  return { db: { transactions: [] as any[], raw_events: [] as any[], error: null as any } };
+  return { db: { transactions: [] as any[], raw_events: [] as any[], rules: [] as any[], error: null as any } };
 });
 
 const TX1 = "11111111-1111-4111-8111-111111111111";
@@ -67,6 +67,7 @@ import { transactionRoutes } from "./routes.js";
 beforeEach(() => {
   db.transactions.length = 0;
   db.raw_events.length = 0;
+  db.rules.length = 0;
   db.error = null;
 });
 
@@ -391,5 +392,67 @@ describe("POST /v1/transactions — gasto manual", () => {
     });
     expect(res.statusCode).toBe(201);
     expect(res.json().source).toBe("manual");
+  });
+
+  it("sin category_id pero con regla exacta → aplica la categoría y guarda metadata.matched_rule", async () => {
+    const cat = "00000000-0000-4000-8000-000000000002";
+    db.rules = [
+      { id: "r-jumbo", user_id: "u1", merchant_normalized: "jumbo", preferred_category_id: cat },
+    ];
+    const app = await buildApp();
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/transactions",
+      payload: {
+        merchant: "Jumbo",
+        amount: 12000,
+        type: "expense",
+        date: "2026-03-10",
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const j = res.json();
+    expect(j.category_id).toBe(cat);
+    expect(j.source).toBe("manual");
+    expect(j.metadata.matched_rule).toEqual({ id: "r-jumbo", merchant_normalized: "jumbo" });
+    expect(db.transactions[0].metadata.matched_rule.id).toBe("r-jumbo");
+  });
+
+  it("sin category_id y match por fallback (contiene la regla) → también guarda matched_rule con id", async () => {
+    const cat = "00000000-0000-4000-8000-000000000003";
+    db.rules = [
+      { id: "r-express", user_id: "u1", merchant_normalized: "express jumbo", preferred_category_id: cat },
+    ];
+    const app = await buildApp();
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/transactions",
+      payload: {
+        merchant: "Express Jumbo Costanera",
+        amount: 5000,
+        type: "expense",
+        date: "2026-03-10",
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const j = res.json();
+    expect(j.category_id).toBe(cat);
+    expect(j.metadata.matched_rule).toEqual({ id: "r-express", merchant_normalized: "express jumbo" });
+  });
+
+  it("sin category_id y sin regla → no escribe metadata.matched_rule", async () => {
+    const app = await buildApp();
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/transactions",
+      payload: {
+        merchant: "Almacen Don Pedro",
+        amount: 3500,
+        type: "expense",
+        date: "2026-03-10",
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().metadata?.matched_rule).toBeUndefined();
   });
 });
