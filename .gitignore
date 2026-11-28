@@ -35,6 +35,10 @@ mobile/app.json.bak
 .opencode/
 opencode.json
 skills-lock.json
+# Sondas de diagnostico escritas a mano (no son producto ni tests).
+# El coder hace 'git add -A': sin esta regla se commitean solas.
+backend/scripts/probe-*
+backend/.eval-cache.json
 
 # OS
 .DS_Store
