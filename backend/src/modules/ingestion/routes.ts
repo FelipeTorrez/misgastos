@@ -106,6 +106,39 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
   let matchedRule: any = null;
   let ai: any = null;
   let aiFromCache = false;
+  let aiError: { error: string; at: string } | null = null;
+
+  /**
+   * Deja rastro en el raw_event. Sin esto, un evento sin transacción es
+   * indistinguible entre "la IA falló" y "un paso posterior falló".
+   */
+  const writeRawMetadata = async (metadata: any) => {
+    rawEvent.metadata = metadata;
+    try {
+      if (isMockMode) {
+        mockStore.updateRawEvent(rawEventId, { metadata });
+      } else {
+        await supabase.from("raw_events").update({ metadata }).eq("id", rawEventId);
+      }
+    } catch (err: any) {
+      // Best effort: un fallo al auditar no debe tumbar la ingesta.
+      console.error("raw_events metadata:", err?.message ?? err);
+    }
+  };
+
+  const markAiError = async (message: string) => {
+    aiError = { error: message, at: new Date().toISOString() };
+    const prev = rawEvent.metadata ?? rawMetadata;
+    const metadata = {
+      ...prev,
+      normalized,
+      allowlist_hit: senderAllowlisted,
+      guard: { ...(prev.guard ?? {}), reason: "ai_error", error: message, at: aiError.at },
+      ai_error: { reason: "ai_error", error: message, at: aiError.at },
+    };
+    await writeRawMetadata(metadata);
+    return aiError;
+  };
 
   // Step 1: reglas contra merchant del parser (solo si hay monto)
   if (p.amount !== null && p.merchant) {
@@ -150,7 +183,10 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
         categories = ["alimentacion", "transporte", "suscripciones", "restaurantes", "servicios", "otros"];
       } else {
         const { data: cats, error } = await supabase.from("categories").select("id, slug").limit(50);
-        if (error) return { status: 500, body: { error: `categories: ${error.message}` } };
+        // Sin categorías no se puede clasificar, pero la compra ya está en
+        // raw_events: el catch marca ai_error y la guarda como pending_review
+        // en vez de devolver 500 y perderla.
+        if (error) throw new Error(`categories: ${error.message}`);
         categories = ((cats ?? []) as any[]).map((c: any) => c.slug).filter((s: string) => s !== "ahorro");
       }
       let userRules: { merchant: string; preferred_category: string }[] = [];
@@ -166,12 +202,7 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
       if (ai && ai.is_transaction === false) {
         // Actualizar raw metadata con guard result (best effort)
         const guardMetadata = { ...rawMetadata, normalized, allowlist_hit: senderAllowlisted, guard: { is_transaction: false, reason: ai.reason, confidence: ai.confidence } };
-        if (!isMockMode) {
-          await supabase.from("raw_events").update({ metadata: guardMetadata }).eq("id", rawEventId);
-        } else {
-          mockStore.updateRawEvent(rawEventId, { metadata: guardMetadata });
-        }
-        rawEvent.metadata = guardMetadata;
+        await writeRawMetadata(guardMetadata);
         return {
           status: 200,
           body: {
@@ -191,19 +222,12 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
         matchedRule = await findRule(userId, ai.merchant);
       }
     } catch (e: any) {
-      console.error("AI classify error:", e?.message ?? e);
-      // Sin IA y con monto, no crear gasto fantasma — devolver solo raw_event para retry manual
-      return {
-        status: 200,
-        body: {
-          raw_event: rawEvent, parsed: p, normalized, transaction: null, mocked: isMockMode,
-          classification_source: "ai_error",
-          dedup: { is_duplicate: false },
-          warning: `AI unavailable, transaction not created: ${e?.message?.slice(0, 120) ?? e}`,
-          sender_allowlisted: senderAllowlisted,
-          next: "needs AI retry",
-        }
-      };
+      const message = String(e?.message ?? e).slice(0, 200);
+      console.error("AI classify error:", message);
+      // Falla la IA: dejar el motivo en el raw_event y seguir con lo que el
+      // parser ya sabe. El error residual debe ir hacia una fila visible y
+      // borrable (pending_review), nunca hacia perder la compra.
+      await markAiError(message);
     }
     }
     // Step 3 (cache hit): una regla creada después del cacheo manda igual.
@@ -224,8 +248,16 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
     }
   }
 
-  // Si no hay monto, no hay transacción (sin llamar a IA) — solo raw_event
+  // Si no hay monto, no hay transacción (sin llamar a IA) — solo raw_event.
+  // Igual se deja el motivo en metadata para que la cola de Pendientes no
+  // muestre un evento mudo.
   if (p.amount === null) {
+    await writeRawMetadata({
+      ...rawMetadata,
+      normalized,
+      allowlist_hit: senderAllowlisted,
+      ai_error: { reason: "no_amount", error: "parser no detectó monto", at: new Date().toISOString() },
+    });
     return {
       status: 201,
       body: {
@@ -262,6 +294,13 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
       if (classificationSource === "fallback") aiNeedsReview = true;
     }
   }
+  // La IA falló: la fila existe solo con lo que el parser sabe. El source
+  // 'fallback' la manda a pending_review (nunca a confirmed).
+  if (aiError) {
+    classificationSource = "fallback";
+    aiConfidence = p.confidence;
+    aiNeedsReview = true;
+  }
   // Fallback dirección si aún no seteada y hay monto (parser sin IA o regla sin AI)
   if (!finalDirection && p.amount !== null) {
     finalDirection = inferDirection(normalized);
@@ -288,6 +327,7 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
   // metadata.review_reason='payment_processor'. Una regla de usuario sí manda
   // (conocimiento explícito, no invento).
   const processorHit =
+    !aiError &&
     classificationSource !== "rule" &&
     (isPaymentProcessor(p.merchant) || isPaymentProcessor(ai?.merchant) || isPaymentProcessor(finalMerchant));
   if (processorHit) {
@@ -349,6 +389,11 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
     if (processorHit) {
       if (metadata.review_reason) metadata.ai_fallback = fallbackReason;
       metadata.review_reason = "payment_processor";
+    }
+    if (aiError) {
+      // Motivo explícito para la cola de Pendientes: la fila nació sin IA.
+      metadata.review_reason = "ai_error";
+      metadata.ai_error = aiError;
     }
     // Auditoría de clasificación: deja rastro de la regla que decidió la
     // categoría (ej. "jumbo → Supermercado") para que el detalle del gasto
