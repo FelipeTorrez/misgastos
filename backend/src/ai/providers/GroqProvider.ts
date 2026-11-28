@@ -44,10 +44,15 @@ export class GroqProvider {
     });
 
     // Intentar Groq con response_format json_object + validar con Zod
+    // Modo instruct: qwen/qwen3.8-27b es un modelo de razonamiento con modos
+    // thinking/instruct. reasoning_effort:'none' lo fija en instruct; sin esto
+    // el thinking consume max_tokens y el JSON llega truncado (→ groq_error → mock).
+    // Docs: https://console.groq.com/docs/model/qwen/qwen3.8-27b
     const body = {
       model: this.model,
       temperature: 0,
-      max_tokens: 400,
+      max_tokens: 600,
+      reasoning_effort: "none",
       response_format: { type: "json_object" },
         messages: [
         { role: "system", content: system },
