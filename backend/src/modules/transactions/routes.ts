@@ -99,14 +99,25 @@ export async function transactionRoutes(app: FastifyInstance) {
       let rule: any = null;
       if (isMockMode) rule = mockStore.findRule(userId, norm) ?? findBestRuleMatch(norm, mockStore.listRules(userId));
       else {
-        const { data } = await supabase.from("rules").select("preferred_category_id, merchant_normalized").eq("user_id", userId).eq("merchant_normalized", norm).limit(1);
+        const { data } = await supabase.from("rules").select("id, preferred_category_id, merchant_normalized").eq("user_id", userId).eq("merchant_normalized", norm).limit(1);
         rule = ((data ?? []) as any[])[0] ?? null;
         if (!rule) {
-          const { data: all } = await supabase.from("rules").select("preferred_category_id, merchant_normalized").eq("user_id", userId).limit(200);
+          const { data: all } = await supabase.from("rules").select("id, preferred_category_id, merchant_normalized").eq("user_id", userId).limit(200);
           rule = findBestRuleMatch(norm, ((all ?? []) as any[]));
         }
       }
-      if (rule) payload.category_id = rule.preferred_category_id;
+      if (rule) {
+        payload.category_id = rule.preferred_category_id;
+        // Huella de auditoría: misma forma que la ingesta (metadata.matched_rule),
+        // para que el detalle explique "Clasificado por tu regla: Jumbo".
+        payload.metadata = {
+          ...(payload.metadata ?? {}),
+          matched_rule: {
+            id: rule.id,
+            merchant_normalized: rule.merchant_normalized ?? null,
+          },
+        };
+      }
     }
     if (isMockMode) return reply.status(201).send(mockStore.insertTransaction(userId, payload));
     if (payload.type === "transfer") payload.transfer_group_id = crypto.randomUUID();
