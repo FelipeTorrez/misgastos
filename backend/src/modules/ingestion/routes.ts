@@ -116,9 +116,14 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
     rawEvent.metadata = metadata;
     try {
       if (isMockMode) {
-        mockStore.updateRawEvent(rawEventId, { metadata });
+        const updated = mockStore.updateRawEvent(rawEventId, { metadata });
+        if (!updated) console.error("raw_events metadata:", `raw_event ${rawEventId} no encontrado`);
       } else {
-        await supabase.from("raw_events").update({ metadata }).eq("id", rawEventId);
+        // supabase-js NO lanza: resuelve { data, error }. Sin mirar `error`,
+        // un fallo de escritura (RLS, red, columna) se perdía en silencio y el
+        // motivo de clasificación quedaba solo en memoria.
+        const { error } = await supabase.from("raw_events").update({ metadata }).eq("id", rawEventId);
+        if (error) console.error("raw_events metadata:", error.message);
       }
     } catch (err: any) {
       // Best effort: un fallo al auditar no debe tumbar la ingesta.

@@ -1,12 +1,14 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 const store: Record<string, any[]> = { raw_events: [], transactions: [], categories: [], rules: [] };
+let updateError: { message: string } | null = null;
 
 function resetStore() {
   store.raw_events = [];
   store.transactions = [];
   store.rules = [];
   store.categories = [{ id: "cat-otros", slug: "otros" }, { id: "cat-super", slug: "alimentacion" }];
+  updateError = null;
 }
 
 function query(table: string) {
@@ -24,7 +26,9 @@ function query(table: string) {
     single: async () => {
       if (inserting) {
         const row = { id: crypto.randomUUID(), created_at: new Date().toISOString(), ...inserting };
-        store[table].push(row);
+        // La fila guardada es una copia: como en Supabase real, lo que el
+        // handler muta en memoria no se refleja en el store sin un UPDATE.
+        store[table].push({ ...row });
         inserting = null;
         return { data: row, error: null };
       }
@@ -33,6 +37,12 @@ function query(table: string) {
     },
     then: (resolve: any) => {
       if (updating) {
+        if (updateError) {
+          // Simula la rama en que supabase-js resuelve con error (no lanza).
+          updating = null;
+          resolve({ data: null, error: updateError });
+          return;
+        }
         // Los tests verifican el metadata persistido del raw_event.
         const rows = store[table].filter(matches);
         for (const row of rows) Object.assign(row, updating);
@@ -132,6 +142,55 @@ describe("Ingesta — falla la IA y la compra no desaparece", () => {
     expect(j.raw_event.metadata.ai_error).toBeTruthy();
     expect(j.raw_event.metadata.ai_error.reason).toBe("no_amount");
     expect(store.raw_events[0].metadata.ai_error.reason).toBe("no_amount");
+  });
+
+  it("la escritura de metadata persiste y se ve en una lectura posterior del raw_event", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/ingestion/notification",
+      payload: {
+        raw_content: "Hola, tu resumen mensual sin consumo",
+        sender: "cl.bancochile",
+        external_id: "notif-metadata-ok",
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    // La fila guardada (no solo la copia en memoria de la respuesta) tiene el motivo.
+    expect(store.raw_events[0].metadata.ai_error.reason).toBe("no_amount");
+
+    const list = await app.inject({ method: "GET", url: "/v1/raw-events" });
+    expect(list.statusCode).toBe(200);
+    const rows = JSON.parse(list.body);
+    const saved = rows.find((r: any) => r.external_id === "notif-metadata-ok");
+    expect(saved).toBeTruthy();
+    expect(saved.metadata.ai_error.reason).toBe("no_amount");
+  });
+
+  it("si el update de metadata falla (RLS), la ingesta no rompe y el log deja rastro", async () => {
+    updateError = { message: "rls denied" };
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/ingestion/notification",
+        payload: {
+          raw_content: "Hola, tu resumen mensual sin consumo",
+          sender: "cl.bancochile",
+          external_id: "notif-metadata-rls",
+        },
+      });
+      const j = JSON.parse(res.body);
+      // La ingesta responde igual: un fallo de auditoría no la tumba.
+      expect(res.statusCode).toBe(201);
+      expect(j.transaction).toBeNull();
+      expect(j.classification_source).toBe("no_amount");
+      // El stub resolvió { error } sin lanzar: nada se persistió...
+      expect(store.raw_events[0].metadata.ai_error).toBeUndefined();
+      // ...pero el fallo quedó en el log en vez de perderse en silencio.
+      expect(errorSpy).toHaveBeenCalledWith("raw_events metadata:", "rls denied");
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it("camino feliz: la transacción se crea y no se escribe metadata.ai_error", async () => {

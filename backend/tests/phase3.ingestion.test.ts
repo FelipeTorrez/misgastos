@@ -3,17 +3,19 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 const store: Record<string, any[]> = { raw_events: [], transactions: [], categories: [{ id: "cat-otros", slug: "otros" }], accounts: [], rules: [] };
 function reset(){ for(const k of Object.keys(store)) if(k!=="categories") store[k]=[]; }
 function query(table:string){
-  let filters:any[]=[]; let inserts:any=null;
+  let filters:any[]=[]; let inserts:any=null; let updating:any=null;
   const api:any={
     select:()=>api, eq:(c:string,v:any)=>{filters.push((r:any)=>r[c]===v); return api;}, is:()=>api, gte:()=>api, lt:()=>api, or:(q:string)=>{ // simple or for categories
       // q like "slug.eq.otros,slug.eq.otros" -> match any
       return api; }, order:()=>api, limit:()=>api,
     insert:(row:any)=>{inserts=row; return api;},
+    update:(patch:any)=>{updating=patch; return api;},
     single: async()=>{
       if(inserts){
         // idempotencia check ya hecho antes, aquí solo inserta
         const row={ id: crypto.randomUUID(), ...inserts, created_at: new Date().toISOString() };
-        store[table].push(row); inserts=null; return {data:row, error:null};
+        // Copia en el store: como Supabase real, sin UPDATE no hay persistencia.
+        store[table].push({...row}); inserts=null; return {data:row, error:null};
       }
       const found=store[table].find(r=>filters.every((fn:any)=>fn(r)));
       return {data: found ?? null, error:null};
@@ -21,6 +23,10 @@ function query(table:string){
     then:(resolve:any)=>{
       let rows=[...store[table]];
       for(const f of filters) rows=rows.filter(f);
+      if(updating){
+        for(const row of rows) Object.assign(row, updating);
+        updating=null;
+      }
       resolve({data:rows, error:null});
     }
   };
@@ -82,6 +88,8 @@ describe("Phase 3 — Ingestion Email §11.1 → RawEvent §12 → Parser §14",
     expect(j.transaction).toBeNull();
     expect(j.next).toContain("needs manual");
     expect(j.parsed.confidence).toBe(0.5);
+    // La auditoría del motivo sí se persiste (no es un no-op del stub).
+    expect(store.raw_events[0].metadata.ai_error.reason).toBe("no_amount");
   });
 
   it("transferencia recibida $250k → income (Finan: entra)", async ()=>{
