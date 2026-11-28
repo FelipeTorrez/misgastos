@@ -71,6 +71,27 @@ describe("Phase 4 — AI Agent #1 (Groq) mock", () => {
     expect(bodies.length).toBeGreaterThan(0);
     expect(bodies[0].max_tokens).toBeLessThanOrEqual(1000);
   });
+  it("body fija modo instruct: reasoning_effort 'none' + json_object + max_tokens 400..1000", async () => {
+    const calls: Array<{ url: string; body: any }> = [];
+    (globalThis as any).fetch = async (url: any, opts: any) => {
+      calls.push({ url: String(url), body: JSON.parse(opts.body) });
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: validLLMContent() } }] }) } as any;
+    };
+    const p = new GroqProvider();
+    (p as any).apiKey = "test-key";
+    const out = await p.classify(baseInput as any);
+
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls[0].url).toContain("api.groq.com");
+    const body = calls[0].body;
+    // Sin reasoning_effort:'none' el thinking del modelo consume el cupo y trunca el JSON
+    expect(body.reasoning_effort).toBe("none");
+    expect(body.max_tokens).toBeGreaterThanOrEqual(400);
+    expect(body.max_tokens).toBeLessThanOrEqual(1000);
+    expect(body.response_format).toEqual({ type: "json_object" });
+    expect((out as any).provider_fallback).toBeUndefined();
+    expect(AgentOutputSchema.safeParse(out).success).toBe(true);
+  });
   it("429 => fallback visible sin excepción (retry una vez)", async () => {
     let calls = 0;
     (globalThis as any).fetch = async () => {
