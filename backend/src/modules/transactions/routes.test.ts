@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import Fastify from "fastify";
 
 const { db } = vi.hoisted(() => {
-  return { db: { transactions: [] as any[], raw_events: [] as any[], rules: [] as any[], error: null as any } };
+  return { db: { transactions: [] as any[], raw_events: [] as any[], rules: [] as any[], error: null as any, rulesUpsertError: null as any } };
 });
 
 const TX1 = "11111111-1111-4111-8111-111111111111";
@@ -36,6 +36,16 @@ function makeTable(tables: any, tname: string) {
     select: (_c: string) => b,
     update: (p: any) => { state.patch = p; return b; },
     insert: (p: any) => { state.insert = p; return b; },
+    // supabase-js devuelve { error } en vez de lanzar (RLS/FK/red). Configurable
+    // vía db.rulesUpsertError para probar que la ruta avisa del fallo.
+    upsert: (p: any) => {
+      if (db.rulesUpsertError) return Promise.resolve({ data: null, error: db.rulesUpsertError });
+      const rows = tables[tname] ?? (tables[tname] = []);
+      const i = rows.findIndex((r: any) => r.user_id === p.user_id && r.merchant_normalized === p.merchant_normalized);
+      if (i >= 0) Object.assign(rows[i], p);
+      else rows.push({ id: `r${rows.length + 1}`, ...p });
+      return Promise.resolve({ data: null, error: null });
+    },
     single: () => {
       if (state.insert) {
         const rows = tables[tname] ?? (tables[tname] = []);
@@ -69,6 +79,7 @@ beforeEach(() => {
   db.raw_events.length = 0;
   db.rules.length = 0;
   db.error = null;
+  db.rulesUpsertError = null;
 });
 
 describe("GET /v1/transactions?month — fin de mes", () => {
@@ -348,6 +359,45 @@ describe("PATCH /v1/transactions/:id — whitelist zod", () => {
     expect(j.status).toBe("corrected");
     expect(db.transactions[0].metadata.review_reason).toBeNull();
     expect(db.transactions[0].metadata.merged_from).toEqual(["tx-a"]);
+  });
+
+  it("corregir categoría con preferencia → rule_saved=true y la regla queda guardada", async () => {
+    db.transactions = [
+      { id: TX1, user_id: "u1", date: "2026-03-10", amount: 1000, type: "expense", merchant: "Lider", status: "pending_review" },
+    ];
+    const app = await buildApp();
+    const res = await app.inject({
+      method: "PATCH",
+      url: `/v1/transactions/${TX1}`,
+      payload: { category_id: "00000000-0000-0000-0000-000000000001" },
+    });
+    expect(res.statusCode).toBe(200);
+    const j = res.json();
+    expect(j.rule_saved).toBe(true);
+    expect(j.rule_error).toBeUndefined();
+    expect(db.rules).toHaveLength(1);
+    expect(db.rules[0]).toMatchObject({ user_id: "u1", merchant_normalized: "lider", preferred_category_id: "00000000-0000-0000-0000-000000000001" });
+  });
+
+  it("si el upsert de la regla falla → 200 con rule_saved=false, rule_error y la tx igual se guarda", async () => {
+    db.transactions = [
+      { id: TX1, user_id: "u1", date: "2026-03-10", amount: 1000, type: "expense", merchant: "Lider", status: "pending_review" },
+    ];
+    db.rulesUpsertError = { message: "new row violates row-level security policy for table \"rules\"" };
+    const app = await buildApp();
+    const res = await app.inject({
+      method: "PATCH",
+      url: `/v1/transactions/${TX1}`,
+      payload: { category_id: "00000000-0000-0000-0000-000000000001" },
+    });
+    expect(res.statusCode).toBe(200);
+    const j = res.json();
+    expect(j.rule_saved).toBe(false);
+    expect(j.rule_error).toContain("row-level security");
+    // La transacción ya quedó corregida: no se revierte por el fallo de la regla.
+    expect(j.status).toBe("corrected");
+    expect(db.transactions[0].category_id).toBe("00000000-0000-0000-0000-000000000001");
+    expect(db.rules).toHaveLength(0);
   });
 });
 

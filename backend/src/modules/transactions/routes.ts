@@ -189,6 +189,7 @@ export async function transactionRoutes(app: FastifyInstance) {
         classifyCacheDel(scopedKey(userId, tx.merchant));
       }
       // Learn rule on category correction (solo si update_rule !== false)
+      let ruleSaved: boolean | undefined;
       if (updateRule && parsed.data.category_id && tx.merchant) {
         const norm = normalizeMerchant(tx.merchant);
         const existing = mockStore.findRule(userId, norm);
@@ -198,8 +199,14 @@ export async function transactionRoutes(app: FastifyInstance) {
         } else {
           mockStore.upsertRule(userId, { merchant_normalized: norm, preferred_category_id: parsed.data.category_id });
         }
+        ruleSaved = true;
       }
-      return { ...tx, review_reason: (tx as any)?.metadata?.review_reason ?? null, mocked: true };
+      return {
+        ...tx,
+        review_reason: (tx as any)?.metadata?.review_reason ?? null,
+        mocked: true,
+        ...(ruleSaved === undefined ? {} : { rule_saved: ruleSaved }),
+      };
     }
     if (clearsReviewReason) {
       const { data: currentRows, error: currentError } = await supabase
@@ -218,11 +225,28 @@ export async function transactionRoutes(app: FastifyInstance) {
     if (parsed.data.category_id && (data as any)?.merchant) {
       classifyCacheDel(scopedKey(userId, (data as any).merchant));
     }
+    // supabase-js NO lanza: un fallo de RLS/FK/red vuelve como { error }. La
+    // transacción ya quedó guardada (no se revierte), pero hay que avisar que la
+    // regla no se guardó: si no, la próxima ingesta vuelve a clasificar con IA.
+    let ruleSaved: boolean | undefined;
+    let ruleError: string | undefined;
     if (updateRule && parsed.data.category_id && data.merchant) {
       const norm = normalizeMerchant(data.merchant);
-      await supabase.from("rules").upsert({ user_id: userId, merchant_normalized: norm, preferred_category_id: parsed.data.category_id }, { onConflict: "user_id,merchant_normalized" });
+      const { error: upsertError } = await supabase.from("rules").upsert({ user_id: userId, merchant_normalized: norm, preferred_category_id: parsed.data.category_id }, { onConflict: "user_id,merchant_normalized" });
+      if (upsertError) {
+        ruleSaved = false;
+        ruleError = upsertError.message;
+        req.log?.warn?.({ err: upsertError, userId, transactionId: id, merchant: norm }, "no se pudo guardar regla del comercio");
+      } else {
+        ruleSaved = true;
+      }
     }
-    return { ...(data as any), review_reason: (data as any)?.metadata?.review_reason ?? null };
+    return {
+      ...(data as any),
+      review_reason: (data as any)?.metadata?.review_reason ?? null,
+      ...(ruleSaved === undefined ? {} : { rule_saved: ruleSaved }),
+      ...(ruleError ? { rule_error: ruleError } : {}),
+    };
   });
 
   app.delete("/v1/transactions/:id", async (req: any, reply) => {
