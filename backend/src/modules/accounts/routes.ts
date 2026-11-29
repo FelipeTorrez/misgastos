@@ -1,6 +1,7 @@
 import { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { supabase, getUserId } from "../../lib/supabase.js";
+import { UuidParam } from "../../lib/queryDates.js";
 
 const CreateAccount = z.object({
   name: z.string().min(1).max(50),
@@ -12,6 +13,20 @@ const CreateAccount = z.object({
   color: z.string().optional(),
   icon: z.string().optional()
 });
+
+// Whitelist del PATCH: mismos campos que Create pero sin defaults (un default
+// pisaría columnas que el usuario no envió) y .strict() para que user_id u
+// otros campos desconocidos no lleguen a la DB.
+const UpdateAccount = z.object({
+  name: z.string().min(1).max(50).optional(),
+  type: z.enum(["checking","vista","savings","credit_card","cash","digital_wallet"]).optional(),
+  currency: z.string().optional(),
+  include_in_balance: z.boolean().optional(),
+  last4: z.string().optional(),
+  credit_limit: z.number().int().optional(),
+  color: z.string().optional(),
+  icon: z.string().optional()
+}).strict();
 
 export async function accountRoutes(app: FastifyInstance) {
   app.get("/v1/accounts", async (req, reply) => {
@@ -31,8 +46,24 @@ export async function accountRoutes(app: FastifyInstance) {
   });
 
   app.patch("/v1/accounts/:id", async (req: any, reply) => {
+    const parsedId = UuidParam.safeParse(req.params.id);
+    if (!parsedId.success) return reply.status(400).send(parsedId.error.flatten());
     const userId = getUserId(req);
-    const { data, error } = await supabase.from("accounts").update(req.body).eq("id", req.params.id).eq("user_id", userId).select().single();
+    const parsed = UpdateAccount.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.status(400).send(parsed.error.flatten());
+    // Zod ya validó la whitelist; sacamos undefined para no pisar columnas
+    // que el cliente no envió.
+    const patch: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(parsed.data)) {
+      if (value !== undefined) patch[key] = value;
+    }
+    // PATCH {} = no-op: se devuelve la cuenta tal cual (evita un UPDATE sin SET).
+    if (Object.keys(patch).length === 0) {
+      const { data, error } = await supabase.from("accounts").select("*").eq("id", parsedId.data).eq("user_id", userId).single();
+      if (error) return reply.status(400).send({ error: error.message });
+      return data;
+    }
+    const { data, error } = await supabase.from("accounts").update(patch).eq("id", parsedId.data).eq("user_id", userId).select().single();
     if (error) return reply.status(400).send({ error: error.message });
     return data;
   });
