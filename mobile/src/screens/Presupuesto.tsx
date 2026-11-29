@@ -10,7 +10,7 @@ import { SwipeRow } from "../components/ui/SwipeRow";
 import { MIcon } from "../components/ui/MIcon";
 import { API_URL } from "../lib/supabase";
 import { fmtCLP, budgetDetailLabel } from "../lib/format";
-import { cycleDays, prevRange, rangeLabel } from "../lib/billingCycle";
+import { cycleDays, prevRange } from "../lib/billingCycle";
 import { cyclePace } from "../lib/pace";
 
 export function Presupuesto({ budgets, cats, month, onRefresh, rangeActive, range, onGoMonth }: {
@@ -111,25 +111,10 @@ export function Presupuesto({ budgets, cats, month, onRefresh, rangeActive, rang
 
   async function copyPrev() {
     if (rangeActive && range) {
-      const prev = prevRange(range.from, range.to);
-      try {
-        const res = await fetch(`${API_URL}/v1/budgets?from=${prev.from}&to=${prev.to}`);
-        const list = res.ok ? await res.json() : [];
-        const withCat = (Array.isArray(list) ? list : []).filter((b: any) => b.category_id);
-        if (withCat.length === 0) { notify(`No hay presupuestos en el ciclo ${rangeLabel(prev)} para copiar`); return; }
-        let ok = 0;
-        for (const b of withCat) {
-          if (budgets.find(x => x.category_id === b.category_id)) continue;
-          const r = await fetch(`${API_URL}/v1/budgets`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ category_id: b.category_id, amount: b.amount, month: prev.from, period: "cycle" }),
-          });
-          if (r.ok) ok++;
-        }
-        onRefresh?.();
-        notify(ok > 0 ? `${ok} límites importados del ciclo ${rangeLabel(prev)}` : "Nada nuevo para importar (ya estaban definidos)");
-      } catch { notify("Error de red al copiar"); }
+      // Carrying over must write into the CURRENT cycle (range.from). Posting each
+      // row with prev.from rewrote the previous cycle and left this one empty.
+      // Reuse the same idempotent route as "Heredar".
+      await inheritPrev();
       return;
     }
     const prev = shiftMonth(month, -1);

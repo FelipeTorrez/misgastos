@@ -303,6 +303,33 @@ describe("POST /v1/budgets/carry-over — herencia explícita", () => {
     expect(db.budgets).toHaveLength(afterFirst);
   });
 
+  it("(c2) escribe month=from (no from-1) y la segunda llamada crea 0", async () => {
+    seedPrev();
+    const app = Fastify();
+    await app.register(budgetRoutes);
+    const first = await app.inject({
+      method: "POST",
+      url: "/v1/budgets/carry-over",
+      payload: { from: "2026-10-20", to: "2026-11-19" },
+    });
+    expect(first.statusCode).toBe(200);
+    const firstBody = first.json();
+    expect(firstBody.created).toBe(3);
+    const created = db.budgets.filter((b: any) => b.period === "cycle");
+    expect(created.filter((b: any) => b.month === "2026-10-20")).toHaveLength(3);
+    expect(created.filter((b: any) => b.month === "2026-09-20")).toHaveLength(3); // intactas las del ciclo anterior
+    const afterFirst = db.budgets.length;
+
+    const second = await app.inject({
+      method: "POST",
+      url: "/v1/budgets/carry-over",
+      payload: { from: "2026-10-20", to: "2026-11-19" },
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json().created).toBe(0);
+    expect(db.budgets).toHaveLength(afterFirst);
+  });
+
   it("(d) sin límites en el ciclo anterior => created 0 sin error", async () => {
     db.budgets = [];
     const app = Fastify();
