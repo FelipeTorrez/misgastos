@@ -130,8 +130,15 @@ export function Movimientos({ txs, truncated, limit, cats, month: _month, filter
         body: JSON.stringify({ category_id: selectedCat, status: "corrected", update_rule: savePref }),
       }).catch(() => null);
       if (!res || !res.ok) { notify("Error al guardar categoría"); return; }
+      // La tx se guardó, pero la regla del comercio pudo fallar (RLS/FK/red).
+      // supabase-js no lanza: el backend responde rule_saved=false.
+      const json = await res.json().catch(() => null);
       setEditingTx(null);
       onRefresh?.();
+      if (json && json.rule_saved === false) {
+        notify("No se pudo guardar la preferencia del comercio");
+        return;
+      }
       notify(savePref ? "Categoría y preferencia guardadas" : "Categoría actualizada");
     } catch {
       notify("Error de red");
