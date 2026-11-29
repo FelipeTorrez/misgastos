@@ -1,6 +1,6 @@
 # HANDOFF — Contexto completo para continuar desarrollo
 
-> Última actualización: 2026-11-28 — **Presupuesto: si falla la lectura, ya no dice "sin límites"** ✅ — backend `404/404` (44 files) · `tsc --noEmit` 0 · mobile sin cambios · **en el árbol de trabajo, sin commit ni push** (no se verificó prod: prohibido salir a la red/base en esta tarea). Ver §4 (-36).
+> Última actualización: 2026-11-29 — **Corregir categoría: avisa si la regla del comercio no se guardó** ✅ — backend `412/412` (45 files) · `tsc --noEmit` 0 · mobile `116/116` (13 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 26 commits atrás: Railway y el APK siguen con la versión anterior). Ver §4 (-39).
 >
 > Anterior (2026-11-26) — **Pendientes: el filtro de vinculados ya no cuenta 237 eventos que sí tienen transacción** ✅ — backend `391/391` (43 files) · `tsc --noEmit` 0 · mobile sin cambios · **en el árbol de trabajo, sin commit ni push** (no se verificó prod: prohibido salir a la red/base en esta tarea). Ver §4 (-34).
 >
@@ -179,6 +179,12 @@ Durante la sesión del 25/08 hubo **OTRA IA/sesión editando este mismo repo sim
 ---
 
 ## 4. Cambios de la última sesión (lo más reciente primero)
+
+-39. **La preferencia de comercio ya no finge guardarse (MG-116)** — 2026-11-29:
+    - **El defecto.** `transactions/routes.ts` hacía `await supabase.from("rules").upsert(...)` sin mirar `error` (misma clase que MG-114: supabase-js **no lanza**, resuelve `{data,error}`). Un fallo de RLS/FK/red dejaba la categoría guardada, el toggle "Guardar para este comercio" aplicado, y la próxima ingesta volvía a clasificar con IA — sin rastro de que la regla nunca existió.
+    - **El fix.** Se captura `{error: upsertError}`; si falla, la transacción queda guardada igual (no se revierte) y la respuesta es `200` con `rule_saved:false` + `rule_error` + `req.log.warn`. Si funciona, `rule_saved:true`. La rama mock responde la misma forma. En `Movimientos.tsx`, `rule_saved === false` → toast **"No se pudo guardar la preferencia del comercio"** en vez de "Categoría y preferencia guardadas".
+    - **Test nuevo.** `transactions/routes.test.ts` (+2 casos, stub de `rules.upsert` que devuelve `{error}`): `rule_saved=false` con error, `rule_saved=true` en el camino feliz.
+    - **Gate:** backend **45 archivos / 412 tests**, mobile **13 / 116**, `tsc --noEmit` 0 en ambos. **Mergeado en `main` local, sin push.**
 
 -38. **La auditoría de la ingesta fallaba en silencio (MG-114)** — 2026-11-28:
     - **Cómo apareció.** No por un test, por una línea en el log del gate de MG-112: `raw_events metadata: supabase.from(...).update is not a function`. Venía de un stub de test sin `.update`, pero al abrir el helper apareció el problema real: `writeRawMetadata` hacía `await supabase.from("raw_events").update({ metadata }).eq(...)` **sin desestructurar `error`**, y **supabase-js no lanza**: resuelve con `{data, error}`. El `try/catch` solo cubría el caso en que la llamada tirara, que en producción no pasa nunca.
