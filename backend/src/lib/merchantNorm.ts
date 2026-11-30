@@ -113,6 +113,7 @@ type RuleLike = { merchant_normalized: string };
  * inventada (metadata.review_reason = 'payment_processor').
  */
 export const PAYMENT_PROCESSORS = [
+  "mercadopago",
   "merpago",
   "payu",
   "redgloba",

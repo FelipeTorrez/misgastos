@@ -69,7 +69,12 @@ async function processIngestion(data: any, userId: string) {
 
   // RawEvent inmutable §12 — incluye metadata guard/allowlist para auditoría
   let rawEvent: any;
-  const rawMetadata: any = { normalized, allowlist_hit: senderAllowlisted, sender };
+  const rawMetadata: any = {
+    normalized,
+    allowlist_hit: senderAllowlisted,
+    sender,
+    ...(p.processor ? { processor: p.processor } : {}),
+  };
   if (isMockMode) {
     rawEvent = mockStore.insertRawEvent(userId, { source, external_id: external_id ?? null, sender: sender ?? null, subject: subject ?? null, raw_content, received_at: received_at ?? new Date().toISOString(), metadata: rawMetadata, mocked: true });
   } else {
@@ -390,6 +395,9 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
     const direction = (ai?.direction as any) ?? finalDirection ?? (type === "income" ? "in" : type === "transfer" ? "internal" : "out");
     const fallbackReason = (ai as any)?.provider_fallback as string | undefined;
     const metadata: any = {};
+    // Origen del cobro: aunque el comercio ya sea el real (Labaliza), se
+    // conserva por qué procesador pasó (MERPAGO / MERCADOPAGO).
+    if (p.processor) metadata.processor = p.processor;
     if (fallbackReason) metadata.review_reason = `ai_fallback:${fallbackReason}`;
     if (processorHit) {
       if (metadata.review_reason) metadata.ai_fallback = fallbackReason;
