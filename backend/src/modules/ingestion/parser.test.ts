@@ -56,25 +56,74 @@ describe("Phase 3 — Parser §14", () => {
 
   // Muestras REALES de producción (Google Wallet, sender com.google.android.apps.walletnfcrel).
   // Ojo: el espacio después de CLP es NO SEPARABLE (\u00a0) en la mayoría de las muestras.
-  const walletSamples: Array<[string, string, number]> = [
-    ["COMERCIALIZADORA MUNDO CLP\u00a01,000 con CMR Mastercard Contactless ••6592", "Comercializadora Mundo", 1000],
-    ["SABORES DEL CAMPO CLP\u00a09,000 con CMR Mastercard Contactless ••6592", "Sabores Del Campo", 9000],
-    ["Santiago Baila Salsa CLP\u00a03,000 con CMR Mastercard Contactless ••6592", "Santiago Baila Salsa", 3000],
-    ["RedGloba*BREAK CLP 5,200 con CMR Mastercard Contactless ••6592", "Redgloba Break", 5200],
-    ["RedGloba*BREAK CLP\u00a05,200 con CMR Mastercard Contactless ••6592", "Redgloba Break", 5200],
-    ["BEAUMONT Y OSORIO SPA CLP\u00a021,890 con CMR Mastercard Contactless ••6592", "Beaumont Y Osorio Spa", 21890],
+  const walletSamples: Array<[string, string, number, string | null]> = [
+    ["COMERCIALIZADORA MUNDO CLP\u00a01,000 con CMR Mastercard Contactless ••6592", "Comercializadora Mundo", 1000, null],
+    ["SABORES DEL CAMPO CLP\u00a09,000 con CMR Mastercard Contactless ••6592", "Sabores Del Campo", 9000, null],
+    ["Santiago Baila Salsa CLP\u00a03,000 con CMR Mastercard Contactless ••6592", "Santiago Baila Salsa", 3000, null],
+    ["RedGloba*BREAK CLP 5,200 con CMR Mastercard Contactless ••6592", "Break", 5200, "REDGLOBA"],
+    ["RedGloba*BREAK CLP\u00a05,200 con CMR Mastercard Contactless ••6592", "Break", 5200, "REDGLOBA"],
+    ["BEAUMONT Y OSORIO SPA CLP\u00a021,890 con CMR Mastercard Contactless ••6592", "Beaumont Y Osorio Spa", 21890, null],
   ];
 
-  for (const [text, merchant, amount] of walletSamples) {
+  for (const [text, merchant, amount, processor] of walletSamples) {
     it(`merchant + monto Google Wallet: ${text.replace(/\u00a0/g, "<NBSP>")}`, () => {
       const p = parseEmail(text);
       expect(p.merchant).toBe(merchant);
+      expect(p.amount).toBe(amount);
+      expect(p.processor).toBe(processor);
+    });
+  }
+
+  // MG-124: las 16 muestras literales de Wallet de MercadoPago dentro de los 85
+  // raw_events medidos. Antes el prefijo quedaba pegado al comercio ("Merpago
+  // Labaliza") y processor era null; ahora deben dar el mismo comercio que el
+  // formato del banco ("Compraste $X en MERPAGO LABALIZA").
+  const walletMercadoPagoSamples: Array<[string, string, number]> = [
+    ["MERPAGO*PAPAJOHNS CLP\u00a016,980 con CMR Mastercard Contactless ••6592", "Papajohns", 16980],
+    ["MERPAGO*CHALITO CLP\u00a01,990 con CMR Mastercard Contactless ••6592", "Chalito", 1990],
+    ["MERPAGO*CHALITO CLP\u00a06,870 con CMR Mastercard Contactless ••6592", "Chalito", 6870],
+    ["MERPAGO*LABALIZA CLP1,600 con CMR Mastercard Contactless ••6592", "Labaliza", 1600],
+    ["MERPAGO*MIGAS CLP3,500 con CMR Mastercard Contactless ••6592", "Migas", 3500],
+    ["MERPAGO*PATRICIASALVA CLP800 con CMR Mastercard Contactless ••6592", "Patriciasalva", 800],
+    ["MERPAGO*LABALIZA CLP1,300 con CMR Mastercard Contactless ••6592", "Labaliza", 1300],
+    ["MERPAGO*FLORDESALC CLP7,900 con CMR Mastercard Contactless ••6592", "Flordesalc", 7900],
+    ["MERPAGO*DUNKIN CLP3,414 con CMR Mastercard Contactless ••6592", "Dunkin", 3414],
+    ["MERPAGO*JUSTBURGERSPA CLP6,654 con CMR Mastercard Contactless ••6592", "Justburgerspa", 6654],
+    ["MERPAGO*TEMPLOSMASH CLP10,978 con CMR Mastercard Contactless ••6592", "Templosmash", 10978],
+    ["MERPAGO*NICE2MEAT CLP27,128 con CMR Mastercard Contactless ••6592", "Nice2meat", 27128],
+    ["MERPAGO*VIVERONOMADE CLP3,000 con CMR Mastercard Contactless ••6592", "Viveronomade", 3000],
+    ["MERPAGO*CVEINTICUATRO CLP5,000 con CMR Mastercard Contactless ••6592", "Cveinticuatro", 5000],
+    ["MERPAGO*MIGAS CLP1,750 con CMR Mastercard Contactless ••6592", "Migas", 1750],
+    ["MERPAGO*LABALIZA CLP2,230 con CMR Mastercard Contactless ••6592", "Labaliza", 2230],
+  ];
+
+  for (const [text, merchant, amount] of walletMercadoPagoSamples) {
+    it(`MG-124 Wallet MercadoPago: ${merchant} $${amount}`, () => {
+      const p = parseEmail(text);
+      expect(p.merchant).toBe(merchant);
+      expect(p.processor).toBe("MERPAGO");
       expect(p.amount).toBe(amount);
     });
   }
 
   it("Google Wallet sin comercio (solo dígitos) -> null, no inventar", () => {
     expect(__test__.extractMerchant("12345 CLP\u00a01,000 con CMR Mastercard")).toBeNull();
+  });
+
+  it("control negativo: compra de tarjeta sin procesador -> comercio real", () => {
+    const p = parseEmail("Compra con tu tarjeta terminada en 1234 en LIDER CLP 4.500 con CMR Mastercard");
+    expect(p.merchant).toBe("Lider");
+    expect(p.processor).toBeNull();
+  });
+
+  // parseEmail sigue leyendo el tope de una promo ($10.000): filtrar promos no
+  // es su trabajo (pending necesita el monto para contarlas). El descarte real
+  // ocurre en el guard de ingesta; aquí solo verificamos que "Mercado Pago" del
+  // texto no se confunda con un prefijo de procesador.
+  it("control negativo: promo de cashback no inventa procesador", () => {
+    const p = parseEmail("¡Últimos días! 😱💳 Te devolvemos hasta $10.000 en tu primera compra con tu tarjeta Mercado Pago 💫 Inscríbete aquí");
+    expect(p.processor).toBeNull();
+    expect(p.merchant).not.toMatch(/merpago/i);
   });
 
   it("procesador RedGloba: quita el prefijo y deja el comercio real", () => {
