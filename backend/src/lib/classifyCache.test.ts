@@ -214,6 +214,43 @@ describe("classifyCache — integración con ingesta", () => {
     expect(r2.body.ai.merchant).toBe("Uber");
   });
 
+  async function ingestRaw(raw_content: string, externalId: string) {
+    const res = await app.inject({
+      method: "POST", url: "/v1/ingestion/email",
+      payload: {
+        sender: "santander@notificaciones.cl", subject: "Compra realizada",
+        raw_content,
+        external_id: externalId,
+      },
+    });
+    return { status: res.statusCode, body: JSON.parse(res.body) };
+  }
+
+  it("texto de banco (parser 'Uber Trip' vs IA 'Uber') => 2ª ingesta ai_cache", async () => {
+    // El parser no captura el '*' de "UBER *TRIP": se usa el texto de banco con
+    // las dos palabras del comercio, que es el caso que rompía el cache
+    // (lectura con 'uber trip', escritura con 'uber').
+    const bankText = (amount: string) =>
+      `Compra por $${amount} en UBER TRIP LAS CONDES CHL con tarjeta terminada en 1234 - 24/08/2026 15:30 - Santander`;
+
+    const r1 = await ingestRaw(bankText("12.500"), "cache-bank-1");
+    expect(r1.status).toBe(201);
+    expect(r1.body.parsed.merchant).toBe("Uber Trip");
+    expect(r1.body.transaction.merchant).toBe("Uber");
+    expect(r1.body.classification_source).toBe("ai");
+    expect(r1.body.transaction.metadata.parser_merchant).toBe("Uber Trip");
+    expect(classifyMock).toHaveBeenCalledTimes(1);
+
+    const r2 = await ingestRaw(bankText("8.900"), "cache-bank-2");
+    expect(r2.status).toBe(201);
+    expect(r2.body.classification_source).toBe("ai_cache");
+    expect(r2.body.transaction.source).toBe("ai_cache");
+    // La 2ª ingesta sale del cache: no consume cupo del LLM
+    expect(classifyMock).toHaveBeenCalledTimes(1);
+    expect(r2.body.transaction.amount).toBe(8900);
+    expect(r2.body.ai.merchant).toBe("Uber");
+  });
+
   it("no cachea si confidence < 0.9 o hay provider_fallback", async () => {
     const lowConf = async (input: any) => ({
       is_transaction: true, transaction_type: "expense", direction: "out",
