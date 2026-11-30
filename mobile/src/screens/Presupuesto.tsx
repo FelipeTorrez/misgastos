@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity, TextInput, Pressable } from "react-native";
+import { Alert, View, Text, ScrollView, StyleSheet, TouchableOpacity, TextInput, Pressable } from "react-native";
 import { C, R, shiftMonth, monthLabel, T } from "../theme/tokens";
 import { Budget } from "../lib/useShellData";
 import { Category } from "../lib/categories";
+import { confirmDelete } from "../lib/confirmDelete";
 import { CategoryCircle } from "../components/ui/CategoryCircle";
 import { Progress } from "../components/ui/Progress";
 import { Sheet } from "../components/ui/Sheet";
@@ -109,6 +110,15 @@ export function Presupuesto({ budgets, cats, month, onRefresh, rangeActive, rang
     } catch { notify("Error de red"); }
   }
 
+  function askDeleteBudget(b: Budget, label: string, closeAfter?: boolean) {
+    confirmDelete({
+      title: "Eliminar límite",
+      label: `${label} · ${fmtCLP(b.amount)}`,
+      alert: (title, message, buttons) => Alert.alert(title, message, buttons),
+      remove: () => deleteBudget(b, closeAfter),
+    });
+  }
+
   async function copyPrev() {
     if (rangeActive && range) {
       // Carrying over must write into the CURRENT cycle (range.from). Posting each
@@ -170,7 +180,7 @@ export function Presupuesto({ budgets, cats, month, onRefresh, rangeActive, rang
           </TouchableOpacity>
       </View>
 
-      <Text style={s.hint}>Desliza para borrar · Toca para editar</Text>
+      <Text style={s.hint}>Desliza y toca Borrar · Toca para editar</Text>
 
       {rows.length === 0 ? (
         <View style={s.empty}>
@@ -245,7 +255,7 @@ export function Presupuesto({ budgets, cats, month, onRefresh, rangeActive, rang
                 <MIcon name="chevron-right" size={18} color={C.faint} />
               </Pressable>
             );
-            return <SwipeRow key={b.id} onDelete={() => deleteBudget(b)}>{content}</SwipeRow>;
+            return <SwipeRow key={b.id} onDelete={() => askDeleteBudget(b, name)}>{content}</SwipeRow>;
           })}
         </View>
       )}
@@ -292,7 +302,7 @@ export function Presupuesto({ budgets, cats, month, onRefresh, rangeActive, rang
             </View>
 
             {existing && (
-              <TouchableOpacity style={s.removeBtn} onPress={() => existing && deleteBudget(existing, true)}>
+              <TouchableOpacity style={s.removeBtn} onPress={() => existing && selected && askDeleteBudget(existing, selected.label, true)}>
                 <MIcon name="trash-can" size={15} color={C.negative} />
                 <Text style={s.removeText}>Quitar límite ({fmtCLP(existing.amount)})</Text>
               </TouchableOpacity>
