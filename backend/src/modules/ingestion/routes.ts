@@ -247,14 +247,21 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
     // Poblar cache en miss: solo clasificaciones reutilizables de alta
     // confianza, sin fallback y de transacción real. NUNCA amount/date.
     if (!aiFromCache && ai && ai.is_transaction !== false && ai.confidence >= 0.9 && !(ai as any).provider_fallback && ai.merchant && ai.merchant !== "Desconocido") {
-      classifyCacheSet(scopedKey(userId, ai.merchant), {
+      const cachedValue = {
         category: ai.category,
         merchant: ai.merchant,
         payment_method: ai.payment_method,
         direction: ai.direction,
         is_recurring_candidate: ai.is_recurring_candidate ?? false,
         confidence: ai.confidence,
-      });
+      };
+      classifyCacheSet(scopedKey(userId, ai.merchant), cachedValue);
+      // La lectura (paso 2a) usa el merchant del PARSER, que en texto de banco
+      // no coincide con el nombre canónico de la IA ("UBER TRIP LAS CONDES CHL"
+      // vs "Uber"). Sin sembrar también esa clave, el cache nunca acierta.
+      if (p.merchant) {
+        classifyCacheSet(scopedKey(userId, p.merchant), cachedValue);
+      }
     }
   }
 
@@ -398,6 +405,12 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
     // Origen del cobro: aunque el comercio ya sea el real (Labaliza), se
     // conserva por qué procesador pasó (MERPAGO / MERCADOPAGO).
     if (p.processor) metadata.processor = p.processor;
+    // Clave de lectura del cache: el parser es quien busca en la ingesta, pero
+    // tx.merchant queda con el nombre canónico de la IA. Se guarda para poder
+    // invalidar esa clave al corregir la categoría.
+    if (p.merchant && normalizeMerchant(p.merchant) !== normalizeMerchant(finalMerchant)) {
+      metadata.parser_merchant = p.merchant;
+    }
     if (fallbackReason) metadata.review_reason = `ai_fallback:${fallbackReason}`;
     if (processorHit) {
       if (metadata.review_reason) metadata.ai_fallback = fallbackReason;

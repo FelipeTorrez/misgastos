@@ -185,8 +185,13 @@ export async function transactionRoutes(app: FastifyInstance) {
       if (!tx) return reply.status(404).send({ error: "transaction not found" });
       // Al corregir categoría, una clasificación cacheada mala queda congelada:
       // invalidar para que la próxima ingesta de este comercio reclasifique.
+      // Se borran las dos claves: la canónica (tx.merchant) y la del parser.
       if (parsed.data.category_id && tx.merchant) {
         classifyCacheDel(scopedKey(userId, tx.merchant));
+        const parserMerchant = (tx as any)?.metadata?.parser_merchant;
+        if (typeof parserMerchant === "string" && parserMerchant) {
+          classifyCacheDel(scopedKey(userId, parserMerchant));
+        }
       }
       // Learn rule on category correction (solo si update_rule !== false)
       let ruleSaved: boolean | undefined;
@@ -221,9 +226,14 @@ export async function transactionRoutes(app: FastifyInstance) {
     }
     const { data, error } = await supabase.from("transactions").update({ ...patchData, updated_at: new Date().toISOString() }).eq("id", id).eq("user_id", userId).select().single();
     if (error) return reply.status(400).send({ error: error.message });
-    // Al corregir categoría, invalidar el cache de este comercio (ver rama mock).
+    // Al corregir categoría, invalidar el cache de este comercio (ver rama mock):
+    // clave canónica y clave del parser.
     if (parsed.data.category_id && (data as any)?.merchant) {
       classifyCacheDel(scopedKey(userId, (data as any).merchant));
+      const parserMerchant = (data as any)?.metadata?.parser_merchant;
+      if (typeof parserMerchant === "string" && parserMerchant) {
+        classifyCacheDel(scopedKey(userId, parserMerchant));
+      }
     }
     // supabase-js NO lanza: un fallo de RLS/FK/red vuelve como { error }. La
     // transacción ya quedó guardada (no se revierte), pero hay que avisar que la
