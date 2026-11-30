@@ -118,6 +118,18 @@ function extractMerchantDetail(text: string): { merchant: string | null; process
     const raw = wallet[1].replace(/\*/g, " ").replace(/\s+/g, " ").trim();
     // Sin comercio real (vacío o solo dígitos) -> null, no inventar
     if (!raw || /^[\d\s.,]+$/.test(raw)) return { merchant: null, processor: null };
+    // Mismo tratamiento que el formato del banco: "MERPAGO LABALIZA" separa el
+    // procesador del comercio real en vez de dejar "Merpago Labaliza" (MG-124).
+    const parsed = splitProcessorPrefix(raw);
+    if (parsed.processor) return parsed;
+    if (/^(compra|compraste|pago|pagaste|consumo)\b/i.test(raw)) {
+      // Texto tipo tarjeta ("Compra ... en LIDER") que cayó en la rama Wallet:
+      // el comercio es lo que sigue al último " en ", no la frase completa.
+      const tail = raw.match(/\ben\s+([\p{L}][\p{L}\d&'.-]*(?:\s+[\p{L}\d&'.-]+)*)\s*$/u);
+      if (tail) return { merchant: titleCaseMerchant(tail[1]).slice(0, 40).trim(), processor: null };
+    }
+    // Sin prefijo de procesador: conservar el title-case histórico (superficie
+    // cero para comercios que no vienen con MERPAGO/RedGloba/etc.).
     const titled = raw.toLowerCase().replace(/(^|\s)(\p{L})/gu, (_m, sp: string, ch: string) => sp + ch.toUpperCase());
     return { merchant: titled.slice(0, 40).trim(), processor: null };
   }
