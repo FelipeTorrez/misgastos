@@ -65,6 +65,31 @@ describe("classificationAudit", () => {
     expect(a.total).toBe(3);
     expect(a.sinClasificar).toBe(3);
   });
+
+  it("ai confiada con status pending_review sí requiere revisión", () => {
+    const txs = [
+      { source: "ai", confidence: 0.95 },
+      { source: "ai", confidence: 0.95, status: "pending_review" },
+    ];
+    const a = classificationAudit(txs);
+    expect(a.ai).toBe(2);
+    expect(a.requierenRevision).toBe(1);
+    // Los buckets siguen cerrando: pending_review no altera el reparto.
+    const b = auditBuckets(a);
+    expect(b.total).toBe(2);
+    expect(b.pctIA).toBe(100);
+    expect(a.ai + a.aiCache + a.rule + a.fallback + b.manual + b.sinClasificar).toBe(b.total);
+  });
+
+  it("status duplicate/ignored no inflan requierenRevision", () => {
+    const a = classificationAudit([
+      { source: "parser", confidence: null, status: "duplicate" },
+      { source: "parser", confidence: null, status: "ignored" },
+      { source: "ai", confidence: 0.95, status: "pending_review" },
+    ]);
+    expect(a.total).toBe(3);
+    expect(a.requierenRevision).toBe(1);
+  });
 });
 
 describe("auditBuckets", () => {

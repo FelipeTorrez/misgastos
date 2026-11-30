@@ -21,6 +21,9 @@ export interface ClassificationAudit {
 /** Sources que cuentan como clasificación "válida"; todo lo demás cae en sinClasificar. */
 const CONOCIDOS = new Set(["ai", "ai_cache", "rule", "fallback", "manual"]);
 
+/** Estados terminales: la fila ya se resolvió sola, no infla la cola de revisión. */
+const RESUELTAS = new Set(["duplicate", "ignored"]);
+
 function norm(tx: AuditTx): { source?: string | null; confidence?: number | null } {
   return {
     source: tx?.source ?? tx?.classification_source ?? null,
@@ -32,6 +35,8 @@ function norm(tx: AuditTx): { source?: string | null; confidence?: number | null
  * Agregado de procedencia de la clasificación.
  * Reusa needsAudit/confidenceBand de classification.ts.
  * sinClasificar incluye null y cualquier source desconocido (parser, ai_error, ...).
+ * requierenRevision incluye needsAudit(source) y status pending_review,
+ * excluyendo duplicate/ignored (ya resueltas solas).
  */
 export function classificationAudit(txs: AuditTx[]): ClassificationAudit {
   const list = Array.isArray(txs) ? txs : [];
@@ -52,7 +57,10 @@ export function classificationAudit(txs: AuditTx[]): ClassificationAudit {
     else if (src === "fallback") fallback++;
     if (!src || !CONOCIDOS.has(src)) sinClasificar++;
     if (confidenceBand(n.confidence) === "baja") bajaConfianza++;
-    if (needsAudit(n)) requierenRevision++;
+    // pending_review cuenta aunque source sea ai con confianza alta: la
+    // ingesta puede mandar a revisión sin bajar confidence (payment_processor).
+    const resuelta = typeof t?.status === "string" && RESUELTAS.has(t.status);
+    if (!resuelta && (needsAudit(n) || t?.status === "pending_review")) requierenRevision++;
   }
 
   return {
