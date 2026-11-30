@@ -48,3 +48,6 @@ Thumbs.db
 # contienen el código nativo custom (NotificationListener.kt, service en
 # AndroidManifest) que se mantiene versionado para que 'expo prebuild --clean'
 # no lo borre en otra máquina.
+
+# Cache de vite en la raiz (aparece al correr vitest) y artefactos de sondas
+.vite/
