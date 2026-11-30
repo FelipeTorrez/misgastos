@@ -77,9 +77,10 @@ describe("Phase 3 — Parser §14", () => {
     expect(__test__.extractMerchant("12345 CLP\u00a01,000 con CMR Mastercard")).toBeNull();
   });
 
-  it("control negativo: Falabella 'en <comercio>' sigue funcionando", () => {
+  it("procesador RedGloba: quita el prefijo y deja el comercio real", () => {
     const p = parseEmail("Compraste $5.200 en RedGloba BREAK SANTIAGO CHL con tu tarjeta CMR");
-    expect(p.merchant).toBe("RedGloba BREAK");
+    expect(p.merchant).toBe("Break");
+    expect(p.processor).toBe("REDGLOBA");
     expect(p.amount).toBe(5200);
   });
 

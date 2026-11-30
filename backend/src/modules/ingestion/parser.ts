@@ -11,6 +11,8 @@ export type Parsed = {
   bank: string | null;
   last4: string | null;
   merchant: string | null;
+  /** Procesador que el banco intercala antes del comercio real ("MERPAGO", "MERCADOPAGO"). */
+  processor: string | null;
   operation: "purchase" | "transfer" | "withdrawal" | "unknown";
   confidence: number; // 0-1 heurístico
 };
@@ -64,16 +66,72 @@ function extractLast4(text: string): string | null {
   return m ? m[1] : null;
 }
 
-function extractMerchant(text: string): string | null {
+/** Prefijos que el banco intercala antes del comercio real: "en MERPAGO LABALIZA". */
+const PROCESSOR_PREFIXES: Array<{ alias: string; canonical: string }> = [
+  { alias: "MERCADO PAGO", canonical: "MERCADOPAGO" },
+  { alias: "MERCADOPAGO", canonical: "MERCADOPAGO" },
+  { alias: "MERPAGO", canonical: "MERPAGO" },
+  { alias: "PAYU", canonical: "PAYU" },
+  { alias: "REDGLOBA", canonical: "REDGLOBA" },
+  { alias: "WEBPAY", canonical: "WEBPAY" },
+  { alias: "FLOW", canonical: "FLOW" },
+  { alias: "KHIPU", canonical: "KHIPU" },
+];
+
+function titleCaseMerchant(raw: string): string {
+  const trimmed = raw.trim();
+  // Solo los nombres TODO EN MAYÚSCULA del banco se normalizan; un nombre ya
+  // escrito por el usuario ("ANGAROA Santiago") se deja tal cual.
+  if (/\p{Ll}/u.test(trimmed)) return trimmed;
+  return trimmed.toLowerCase().replace(/(^|\s)(\p{L})/gu, (_m, sp: string, ch: string) => sp + ch.toUpperCase());
+}
+
+/**
+ * "MERPAGO LABALIZA" → { merchant: "Labaliza", processor: "MERPAGO" }.
+ * Si después del prefijo no queda comercio ("MERPAGO"), devuelve el
+ * procesador como merchant para conservar la cola de revisión MG-013.
+ */
+function splitProcessorPrefix(raw: string): { merchant: string | null; processor: string | null } {
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (!clean) return { merchant: null, processor: null };
+  const upper = clean.toUpperCase();
+  for (const { alias, canonical } of PROCESSOR_PREFIXES) {
+    if (upper === alias) return { merchant: canonical, processor: canonical };
+    if (upper.startsWith(alias + " ")) {
+      const rest = clean.slice(alias.length).trim();
+      if (!rest) return { merchant: canonical, processor: canonical };
+      const restUpper = rest.toUpperCase();
+      if (restUpper === "MERCADOLIBRE" || restUpper === "MERCADO LIBRE") {
+        return { merchant: "Mercado Libre", processor: canonical };
+      }
+      return { merchant: titleCaseMerchant(rest).slice(0, 40).trim(), processor: canonical };
+    }
+  }
+  return { merchant: titleCaseMerchant(clean).slice(0, 40).trim(), processor: null };
+}
+
+function extractMerchantDetail(text: string): { merchant: string | null; processor: string | null } {
   // Google Wallet: "<COMERCIO> CLP 1.000 con <tarjeta>" — el espacio tras CLP suele ser NBSP. Va ANTES
   // de la rama "en <comercio>" para no capturar el "en" del texto de la tarjeta.
   const wallet = text.replace(/\u00a0/g, " ").trim().match(/^(.+?)\s+CLP[\s\u00a0]*([\d.,]+)\s+con\s+/i);
   if (wallet) {
     const raw = wallet[1].replace(/\*/g, " ").replace(/\s+/g, " ").trim();
     // Sin comercio real (vacío o solo dígitos) -> null, no inventar
-    if (!raw || /^[\d\s.,]+$/.test(raw)) return null;
+    if (!raw || /^[\d\s.,]+$/.test(raw)) return { merchant: null, processor: null };
     const titled = raw.toLowerCase().replace(/(^|\s)(\p{L})/gu, (_m, sp: string, ch: string) => sp + ch.toUpperCase());
-    return titled.slice(0, 40).trim();
+    return { merchant: titled.slice(0, 40).trim(), processor: null };
+  }
+
+  // "MERPAGO MERCADO LIBRE" son tres palabras y la rama genérica solo captura
+  // dos; se resuelve antes para no perder el comercio canónico.
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  const procMl = collapsed.match(
+    /\ben\s+((?:MERCADO\s+PAGO|MERCADOPAGO|MERPAGO|PAYU|REDGLOBA|WEBPAY|FLOW|KHIPU))\s+MERCADO\s+LIBRE\b/i,
+  );
+  if (procMl) {
+    const aliasNorm = procMl[1].toUpperCase().replace(/\s+/g, " ");
+    const canonical = PROCESSOR_PREFIXES.find((p) => p.alias === aliasNorm)?.canonical ?? aliasNorm;
+    return { merchant: "Mercado Libre", processor: canonical };
   }
 
   // "en Lider", "comercio: Jumbo" — captura 1-2 palabras, corta antes de stopwords
@@ -81,6 +139,8 @@ function extractMerchant(text: string): string | null {
   // Patrón promo "en 3 o 6 cuotas" no es comercio — debe ignorarse
   const isCuotasPromo = (s: string) => /^\d+(\s+o(\s+\d+)?)?$/i.test(s.trim()) || /cuotas/i.test(s);
   const isNumericNoise = (words: string[]) => words.length > 0 && words.every(w => /^\d+$/.test(w) || w.length === 1);
+  const finish = (cand: string | null) =>
+    cand ? splitProcessorPrefix(cand) : { merchant: null, processor: null };
   let m = text.match(/\ben\s+([A-Za-zÁÉÍÓÚÑa-záéíóúñ0-9]+(?:\s+[A-Za-z0-9ÁÉÍÓÚÑa-záéíóúñ]+)?)/i);
   if (m) {
     const cand = m[1].trim();
@@ -92,21 +152,25 @@ function extractMerchant(text: string): string | null {
         const cand2 = m2[1].trim();
         if (!isCuotasPromo(cand2)) {
           const words2 = cand2.split(/\s+/).filter(w => !stop.has(w.toLowerCase()));
-          if (words2.length && !isNumericNoise(words2)) return words2.slice(0, 2).join(" ");
+          if (words2.length && !isNumericNoise(words2)) return finish(words2.slice(0, 2).join(" "));
         }
       }
       // fallback a "comercio:"
       const cm = text.match(/comercio:?\s*([A-Za-z0-9 ]{3,30})/i);
-      if (cm) return cm[1].trim().split(/\s+/).slice(0,2).join(" ");
-      return null;
+      if (cm) return finish(cm[1].trim().split(/\s+/).slice(0,2).join(" "));
+      return { merchant: null, processor: null };
     }
     const words = cand.split(/\s+/).filter(w => !stop.has(w.toLowerCase()));
-    if (words.length && isNumericNoise(words)) return null;
-    if (words.length) return words.slice(0, 2).join(" ");
+    if (words.length && isNumericNoise(words)) return { merchant: null, processor: null };
+    if (words.length) return finish(words.slice(0, 2).join(" "));
   }
   m = text.match(/comercio:?\s*([A-Za-z0-9 ]{3,30})/i);
-  if (m) return m[1].trim().split(/\s+/).slice(0,2).join(" ");
-  return null;
+  if (m) return finish(m[1].trim().split(/\s+/).slice(0,2).join(" "));
+  return { merchant: null, processor: null };
+}
+
+function extractMerchant(text: string): string | null {
+  return extractMerchantDetail(text).merchant;
 }
 
 function detectOperation(text: string): Parsed["operation"] {
@@ -123,7 +187,7 @@ export function parseEmail(text: string): Parsed {
   const time = extractTime(text);
   const bank = extractBank(text);
   const last4 = extractLast4(text);
-  const merchant = extractMerchant(text);
+  const { merchant, processor } = extractMerchantDetail(text);
   const operation = detectOperation(text);
   let confidence = 0.5;
   if (amount) confidence += 0.2;
@@ -131,7 +195,7 @@ export function parseEmail(text: string): Parsed {
   if (merchant) confidence += 0.15;
   if (bank) confidence += 0.05;
   confidence = Math.min(1, confidence);
-  return { amount, currency: amount ? "CLP" : null, date, time, bank, last4, merchant, operation, confidence };
+  return { amount, currency: amount ? "CLP" : null, date, time, bank, last4, merchant, processor, operation, confidence };
 }
 
 // Normaliza texto bruto para IA (500 chars, lower, sin RUT) — placeholder [RUT] queda en mayúsculas

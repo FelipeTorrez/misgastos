@@ -118,3 +118,36 @@ describe("Phase 3 — Ingestion Email §11.1 → RawEvent §12 → Parser §14",
     expect(j.normalized.length).toBeLessThanOrEqual(500);
   });
 });
+
+describe("Phase 3 — Ingesta de MercadoPago y MercadoLibre (MG-030)", ()=>{
+  // Textos REALES de producción, con sus espacios dobles/triples tal cual.
+  const samples: Array<[string, string, number, string]> = [
+    ["Compraste $900 en MERCADOPAGO  LABALIZA  Las Condes    CHL Con tu Debito Banco Falabella.", "Labaliza", 900, "MERCADOPAGO"],
+    ["Compraste $1.350 en MERCADOPAGO  LABALIZA  Las Condes    CHL Con tu CMR Mastercard Clasica terminada en 6592.", "Labaliza", 1350, "MERCADOPAGO"],
+    ["Compraste $34.355 en MERPAGO MERCADOLIBRE   Las Condes    CHL Con tu Debito Banco Falabella.", "Mercado Libre", 34355, "MERPAGO"],
+    ["Compraste $8.000 en MERPAGO FUSIONMARICAR  Las Condes    CHL Con tu CMR Mastercard Clasica terminada en 6592.", "Fusionmaricar", 8000, "MERPAGO"],
+  ];
+
+  for (const [raw, merchant, amount, processor] of samples) {
+    it(`quita el procesador y deja ${merchant} ($${amount})`, async ()=>{
+      const res = await app.inject({ method:"POST", url:"/v1/ingestion/email", payload:{ raw_content: raw }});
+      expect(res.statusCode).toBe(201);
+      const j = JSON.parse(res.body);
+      expect(j.parsed.amount).toBe(amount);
+      expect(j.parsed.merchant).toBe(merchant);
+      expect(j.parsed.processor).toBe(processor);
+      expect(j.transaction.merchant).toBe(merchant);
+      expect(j.transaction.metadata.processor).toBe(processor);
+    });
+  }
+
+  it("control negativo: 'Compraste $1.000 en JUMBO' sigue dando Jumbo sin procesador", async ()=>{
+    const res = await app.inject({ method:"POST", url:"/v1/ingestion/email", payload:{ raw_content: "Compraste $1.000 en JUMBO" }});
+    expect(res.statusCode).toBe(201);
+    const j = JSON.parse(res.body);
+    expect(j.parsed.amount).toBe(1000);
+    expect(j.parsed.merchant).toBe("Jumbo");
+    expect(j.parsed.processor).toBeNull();
+    expect(j.transaction.metadata?.processor).toBeUndefined();
+  });
+});

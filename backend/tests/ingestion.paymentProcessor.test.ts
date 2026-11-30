@@ -34,10 +34,10 @@ delete (process.env as any).GROQ_API_KEY;
 beforeEach(()=>{ reset(); delete (process.env as any).GROQ_API_KEY; });
 
 describe("Ingesta — cola de revisión para procesadores de pago", ()=>{
-  it("merchant 'MERPAGO MIGAS' => pending_review, sin categoría, motivo payment_processor", async ()=>{
+  it("merchant solo procesador 'MERPAGO' => pending_review, sin categoría, motivo payment_processor", async ()=>{
     const res = await app.inject({ method:"POST", url:"/v1/ingestion/email", payload:{
       sender:"santander@notificaciones.cl", subject:"Compra realizada",
-      raw_content:"Compra por $8.500 en Merpago Migas con tarjeta terminada en 1234 - 24/08/2026 15:30 - Santander",
+      raw_content:"Compra por $8.500 en Merpago con tarjeta terminada en 1234 - 24/08/2026 15:30 - Santander",
       external_id:"pp-merpago-1"
     }});
     expect(res.statusCode).toBe(201);
@@ -52,7 +52,7 @@ describe("Ingesta — cola de revisión para procesadores de pago", ()=>{
   it("GET /v1/transactions expone review_reason top-level", async ()=>{
     await app.inject({ method:"POST", url:"/v1/ingestion/email", payload:{
       sender:"santander@notificaciones.cl", subject:"Compra realizada",
-      raw_content:"Compra por $8.500 en Merpago Migas con tarjeta terminada en 1234 - 24/08/2026 15:30 - Santander",
+      raw_content:"Compra por $8.500 en Merpago con tarjeta terminada en 1234 - 24/08/2026 15:30 - Santander",
       external_id:"pp-merpago-2"
     }});
     const list = await app.inject({ method:"GET", url:"/v1/transactions" });
