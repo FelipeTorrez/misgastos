@@ -1,6 +1,7 @@
-import { View, Text, FlatList, ScrollView, StyleSheet, TextInput, TouchableOpacity, Pressable } from "react-native";
+import { Alert, View, Text, FlatList, ScrollView, StyleSheet, TextInput, TouchableOpacity, Pressable } from "react-native";
 import { useEffect, useState } from "react";
 import { fmtCLP, fmtDate, fmtWallDate, shortDate } from "../lib/format";
+import { confirmDelete } from "../lib/confirmDelete";
 import { filterTxs } from "../lib/search";
 import { isDescartado, splitDescartados } from "../lib/visibleTxs";
 import { API_URL } from "../lib/supabase";
@@ -63,12 +64,26 @@ export function Movimientos({ txs, truncated, limit, cats, month: _month, filter
   }
 
   async function deleteTx(tx: any) {
-    setLocal(prev => prev.filter(t => t.id !== tx.id));
+    // Espera el DELETE antes de quitar la fila: si falla, la fila sigue visible
+    // (antes se borraba en pantalla y reaparecía al recargar).
     try {
-      await fetch(`${API_URL}/v1/transactions/${tx.id}`, { method: "DELETE" });
-    } catch {}
-    notify("Movimiento borrado");
-    onRefresh?.();
+      const res = await fetch(`${API_URL}/v1/transactions/${tx.id}`, { method: "DELETE" }).catch(() => null);
+      if (!res || !res.ok) { notify("No se pudo borrar"); return; }
+      setLocal(prev => prev.filter(t => t.id !== tx.id));
+      notify("Movimiento borrado");
+      onRefresh?.();
+    } catch {
+      notify("No se pudo borrar");
+    }
+  }
+
+  function askDeleteTx(tx: any) {
+    confirmDelete({
+      title: "Eliminar movimiento",
+      label: `${toTitleCase(tx.merchant)} · ${fmtCLP(tx.amount)}`,
+      alert: (title, message, buttons) => Alert.alert(title, message, buttons),
+      remove: () => deleteTx(tx),
+    });
   }
 
   function openEdit(tx: any) {
@@ -235,7 +250,7 @@ export function Movimientos({ txs, truncated, limit, cats, month: _month, filter
         renderItem={({ item }) => {
           const needsAction = item.status === "pending_review" || item.status === "pending_ai";
           return (
-          <SwipeRow onDelete={() => deleteTx(item)}>
+          <SwipeRow onDelete={() => askDeleteTx(item)}>
             <Pressable style={({ pressed }) => [s.row, isPending(item) && s.rowPending, pressed && { opacity: 0.75 }]} onPress={() => openEdit(item)}>
               <View style={{ flexShrink: 0 }}>
                 <CategoryCircle slug={item.category_id ? cats.find(c => c.id === item.category_id)?.slug ?? undefined : undefined} size={36} />
