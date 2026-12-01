@@ -45,7 +45,13 @@ describe("findBestRuleMatch", () => {
     const m = findBestRuleMatch("pedidos ya express costanera", rules(["pedidos ya", "pedidos ya express"]));
     expect(m?.merchant_normalized).toBe("pedidos ya express");
   });
-  it("ignora reglas cortas (<6) para evitar falsos positivos", () => {
+  it("regla corta matchea un token completo del merchant", () => {
+    const m = findBestRuleMatch("UBER TRIP       Las Condes    CHL", rules(["uber"]));
+    expect(m?.merchant_normalized).toBe("uber");
+    const c = findBestRuleMatch("COPEC 1234 Providencia", rules(["copec"]));
+    expect(c?.merchant_normalized).toBe("copec");
+  });
+  it("ignora reglas cortas (<6) que no son un token completo", () => {
     expect(findBestRuleMatch("santander", rules(["san"]))).toBeNull();
     expect(findBestRuleMatch("santander", rules(["santa"]))).toBeNull();
   });
