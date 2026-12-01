@@ -1,6 +1,8 @@
 # HANDOFF — Contexto completo para continuar desarrollo
 
-> Última actualización: 2026-11-30 — **Cache de clasificación y auditoría: dos números que mentían (MG-121/MG-123)** ✅ — backend `424/424` (45 files) · `tsc --noEmit` 0 · mobile `130/130` (15 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 4 commits atrás: Railway y el APK siguen con la versión anterior). Ver §4 (-41), que también deja los dos hallazgos de la revisión de ingesta (MG-124/MG-125).
+> Última actualización: 2026-12-01 — **Auditoría: corregir un gasto ya no deja el contador de "Revisar" arriba** ✅ — mobile `131/131` (15 files) · `tsc --noEmit` 0 · backend sin cambios (`424/424`, 45 files) · **en el árbol de trabajo, sin commit ni push** (y sin tocar red/DB, por regla de la tarea). Ver §4 (-42).
+>
+> Anterior (2026-11-30) — **Cache de clasificación y auditoría: dos números que mentían (MG-121/MG-123)** ✅ — backend `424/424` (45 files) · `tsc --noEmit` 0 · mobile `130/130` (15 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 4 commits atrás: Railway y el APK siguen con la versión anterior). Ver §4 (-41), que también deja los dos hallazgos de la revisión de ingesta (MG-124/MG-125).
 >
 > Anterior (2026-11-26) — **Pendientes: el filtro de vinculados ya no cuenta 237 eventos que sí tienen transacción** ✅ — backend `391/391` (43 files) · `tsc --noEmit` 0 · mobile sin cambios · **en el árbol de trabajo, sin commit ni push** (no se verificó prod: prohibido salir a la red/base en esta tarea). Ver §4 (-34).
 >
@@ -179,6 +181,11 @@ Durante la sesión del 25/08 hubo **OTRA IA/sesión editando este mismo repo sim
 ---
 
 ## 4. Cambios de la última sesión (lo más reciente primero)
+
+-42. **Corregir un gasto ya no sigue sumando en "Revisar" (auditoría)** — 2026-12-01 — `mobile/src/lib/audit.ts`, `mobile/src/lib/audit.test.ts`:
+    - **El defecto.** `classificationAudit` excluía de `requierenRevision` solo `duplicate`/`ignored` (`audit.ts:25`), mientras `reviewQueue` ya excluía `corrected`/`confirmed` desde MG-094. Medido: 1 `fallback` corregido + 1 pendiente → la tarjeta "Calidad de la clasificación" (`Categorias.tsx`) decía **Revisar 2** y la cola de Movimientos **1**. El usuario corregía el gasto y el número no bajaba: el mismo "número que miente" de MG-121/MG-123.
+    - **El fix.** Helper `resueltaPorUsuario()` con el criterio de `reviewQueue` (sin set nuevo) usado por ambas funciones; `requierenRevision` deja fuera `corrected` y `confirmed` además de las terminales. Los buckets ai/rule/fallback/sinClasificar **no cambian** (el reparto histórico sigue igual) y `pending_review` con `source:'ai'` sigue contando.
+    - **Verificación.** `cd mobile; npx vitest run src/lib/audit.test.ts` → **15/15**: caso nuevo `{source:'fallback',status:'corrected'}` → `requierenRevision 0`, `reviewQueue` del mismo array 0, buckets cierran; el caso `pending_review` + `ai` sigue verde. Suite mobile completa **15 files / 131 tests**, `npx tsc --noEmit` 0. Sin commit/push.
 
 -41. **Cache de clasificación y auditoría: dos números que mentían (MG-121/MG-123)** — 2026-11-30:
     - **MG-121 — el cache se escribía con una clave que nadie leía.** La lectura usa el merchant del **parser** (`ingestion/routes.ts:163`, "Uber Trip") y la escritura usaba el que devuelve la **IA** (`:250`, "Uber"). Con texto de banco real ("UBER TRIP LAS CONDES CHL") la clave no coincidía nunca, así que el cache casi no acertaba y cada compra repetida volvía a gastar cupo Groq — que es justo el límite que produce los 429 y manda compras a `pending_review`. Ahora se siembran las **dos** claves, `metadata.parser_merchant` guarda la del parser, y al corregir la categoría se borran ambas (`transactions/routes.ts`, ramas real y mock). Test: con "en UBER TRIP LAS CONDES CHL" la 2ª ingesta debe salir `ai_cache` y `classifyMock` llamado **una** vez.

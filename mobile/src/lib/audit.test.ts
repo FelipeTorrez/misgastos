@@ -90,6 +90,30 @@ describe("classificationAudit", () => {
     expect(a.total).toBe(3);
     expect(a.requierenRevision).toBe(1);
   });
+
+  it("fallback corregido no sigue contando en requierenRevision", () => {
+    const corregido = [{ source: "fallback", confidence: null, status: "corrected" }];
+    const a = classificationAudit(corregido);
+    expect(a.requierenRevision).toBe(0);
+    // La tarjeta y la cola dejan de contradecirse sobre el mismo array.
+    expect(reviewQueue(corregido).count).toBe(0);
+    // El reparto histórico no cambia: el corregido sigue en su bucket.
+    expect(a.fallback).toBe(1);
+    expect(auditBuckets(a).revisar).toBe(0);
+
+    const txs = [
+      { source: "fallback", confidence: null, status: "corrected" },
+      { source: "fallback", confidence: null, status: "confirmed" },
+      { source: "fallback", confidence: 0.3, status: "pending_review" },
+    ];
+    const b = auditBuckets(classificationAudit(txs));
+    expect(b.revisar).toBe(1);
+    expect(b.total).toBe(3);
+    const agg = classificationAudit(txs);
+    expect(agg.ai + agg.aiCache + agg.rule + agg.fallback + b.manual + b.sinClasificar).toBe(
+      b.total,
+    );
+  });
 });
 
 describe("auditBuckets", () => {
