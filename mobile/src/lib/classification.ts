@@ -60,3 +60,25 @@ export function ruleProvenance(tx: ClassifiedTx): string | null {
   const merchant = tx?.metadata?.matched_rule?.merchant_normalized;
   return typeof merchant === "string" && merchant.trim() ? merchant : null;
 }
+
+export type SaveIntent = "noop" | "rule_only" | "change";
+
+/**
+ * Qué debe hacer "Guardar" en el detalle de un movimiento.
+ *
+ * - 'noop': la categoría no cambió y no se pidió preferencia → no se toca nada
+ *   (ni status 'corrected' ni regla del comercio).
+ * - 'rule_only': la categoría no cambió pero se pidió guardar la preferencia
+ *   del comercio → solo se crea/actualiza la regla.
+ * - 'change': la categoría cambia (o no había categoría previa) → PATCH normal.
+ */
+export function saveIntent(
+  tx: { category_id?: string | null } | null | undefined,
+  selectedCat: string | null | undefined,
+  savePref: boolean,
+): SaveIntent {
+  const current = tx?.category_id ?? null;
+  if (current == null) return "change";
+  if (selectedCat === current) return savePref ? "rule_only" : "noop";
+  return "change";
+}
