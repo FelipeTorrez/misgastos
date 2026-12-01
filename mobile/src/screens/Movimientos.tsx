@@ -7,7 +7,7 @@ import { isDescartado, splitDescartados } from "../lib/visibleTxs";
 import { API_URL } from "../lib/supabase";
 import { Category } from "../lib/categories";
 import { C, R, T } from "../theme/tokens";
-import { needsAudit, provenanceLabel, ruleProvenance } from "../lib/classification";
+import { needsAudit, provenanceLabel, ruleProvenance, saveIntent } from "../lib/classification";
 import { reviewQueue } from "../lib/audit";
 import { reviewReasonLabel } from "../lib/reviewReason";
 import { MIcon } from "../components/ui/MIcon";
@@ -138,7 +138,27 @@ export function Movimientos({ txs, truncated, limit, cats, month: _month, filter
 
   async function saveCategory() {
     if (!editingTx || !selectedCat) { notify("Elige una categoría"); return; }
+    const intent = saveIntent(editingTx, selectedCat, savePref);
+    // Abrir el detalle y guardar sin cambios no debe marcar 'corrected' ni
+    // crear una regla: contamina la auditoría y el contador de hits.
+    if (intent === "noop") {
+      setEditingTx(null);
+      notify("Sin cambios");
+      return;
+    }
     try {
+      // La categoría no cambia; solo se pidió la preferencia del comercio.
+      if (intent === "rule_only") {
+        const res = await fetch(`${API_URL}/v1/rules`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ merchant_normalized: editingTx.merchant, preferred_category_id: selectedCat }),
+        }).catch(() => null);
+        if (!res || !res.ok) { notify("No se pudo guardar la preferencia del comercio"); return; }
+        setEditingTx(null);
+        notify("Preferencia guardada para este comercio");
+        return;
+      }
       const res = await fetch(`${API_URL}/v1/transactions/${editingTx.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -178,6 +198,7 @@ export function Movimientos({ txs, truncated, limit, cats, month: _month, filter
   const isPending = (tx: any) => tx.status === "pending_review" || tx.status === "pending_ai";  const reviewReason = (tx: any): string | null => tx.review_reason ?? tx.metadata?.review_reason ?? null;
   const reviewLabel = (r: string | null) => reviewReasonLabel(r);
   const ruleMerchant = ruleProvenance(editingTx);
+  const editIntent = editingTx ? saveIntent(editingTx, selectedCat, savePref) : "change";
 
   return (
     <View style={{ flex: 1 }}>
@@ -329,15 +350,17 @@ export function Movimientos({ txs, truncated, limit, cats, month: _month, filter
               ))}
             </ScrollView>
 
-            <TouchableOpacity style={s.toggleRow} onPress={() => setSavePref(p => !p)} activeOpacity={0.8}>
-              <View style={{ flex: 1 }}>
-                <Text style={s.toggleLabel}>Guardar para este comercio</Text>
-                <Text style={s.toggleSub} numberOfLines={2}>Aplicar a futuros movimientos de "{toTitleCase(editingTx.merchant)}"</Text>
-              </View>
-              <View style={[s.switch, savePref && s.switchOn]}>
-                <View style={[s.switchThumb, savePref && s.switchThumbOn]} />
-              </View>
-            </TouchableOpacity>
+            {editIntent !== "noop" && (
+              <TouchableOpacity style={s.toggleRow} onPress={() => setSavePref(p => !p)} activeOpacity={0.8}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.toggleLabel}>Guardar para este comercio</Text>
+                  <Text style={s.toggleSub} numberOfLines={2}>Aplicar a futuros movimientos de "{toTitleCase(editingTx.merchant)}"</Text>
+                </View>
+                <View style={[s.switch, savePref && s.switchOn]}>
+                  <View style={[s.switchThumb, savePref && s.switchThumbOn]} />
+                </View>
+              </TouchableOpacity>
+            )}
 
             <TouchableOpacity style={s.rawBtn} onPress={loadRawEvent} activeOpacity={0.8}>
               <MIcon name="email-outline" size={16} color={C.primary} />
