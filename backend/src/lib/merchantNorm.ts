@@ -139,9 +139,13 @@ export function isPaymentProcessor(merchantRaw: string | null | undefined): bool
 }
 
 /**
- * Segundo intento de match cuando no hay igualdad exacta: el merchant
- * empieza con o contiene la regla. Solo reglas de >=6 caracteres y se
- * devuelve el match más largo (evita falsos positivos de 3 letras).
+ * Segundo intento de match cuando no hay igualdad exacta. Dos ramas:
+ * - reglas de >=6 caracteres: el merchant empieza con o contiene la regla
+ *   ("pedidos ya", "merpago labaliza");
+ * - reglas cortas (<6): solo si coinciden con un token COMPLETO del merchant
+ *   normalizado, para que "uber" matchee "UBER TRIP" y "copec" matchee
+ *   "COPEC 1234" sin que "santa" matchee "santander".
+ * Se devuelve el match más largo (evita falsos positivos de 3 letras).
  */
 export function findBestRuleMatch<T extends RuleLike>(
   merchantRaw: string | null | undefined,
@@ -149,16 +153,19 @@ export function findBestRuleMatch<T extends RuleLike>(
 ): T | null {
   const norm = normalizeMerchant(merchantRaw);
   if (!norm) return null;
+  const tokens = norm.split(" ");
   let best: T | null = null;
   let bestLen = 0;
   for (const r of rules) {
     const rn = normalizeMerchant(r.merchant_normalized);
-    if (!rn || rn.length < 6) continue;
-    if (norm === rn || norm.startsWith(rn) || norm.includes(rn)) {
-      if (rn.length > bestLen) {
-        best = r;
-        bestLen = rn.length;
-      }
+    if (!rn) continue;
+    const matches =
+      rn.length >= 6
+        ? norm === rn || norm.startsWith(rn) || norm.includes(rn)
+        : tokens.includes(rn);
+    if (matches && rn.length > bestLen) {
+      best = r;
+      bestLen = rn.length;
     }
   }
   return best;
