@@ -1,6 +1,6 @@
 # HANDOFF — Contexto completo para continuar desarrollo
 
-> Última actualización: 2026-12-01 — **Auditoría: corregir un gasto ya no deja el contador de "Revisar" arriba** ✅ — mobile `131/131` (15 files) · `tsc --noEmit` 0 · backend sin cambios (`424/424`, 45 files) · **en el árbol de trabajo, sin commit ni push** (y sin tocar red/DB, por regla de la tarea). Ver §4 (-42).
+> Última actualización: 2026-12-01 — **Reglas cortas (Uber, Copec) ya aplican a comercios con sucursal (MG-127) + corregir un gasto baja el contador "Revisar" (MG-126)** ✅ — backend `443/443` (45 files) · `tsc --noEmit` 0 · mobile `131/131` (15 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 4 commits atrás: Railway y el APK siguen con la versión anterior). Ver §4 (-43 y -42), que también deja el hallazgo de la revisión de API del 01-12.
 >
 > Anterior (2026-11-30) — **Cache de clasificación y auditoría: dos números que mentían (MG-121/MG-123)** ✅ — backend `424/424` (45 files) · `tsc --noEmit` 0 · mobile `130/130` (15 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 4 commits atrás: Railway y el APK siguen con la versión anterior). Ver §4 (-41), que también deja los dos hallazgos de la revisión de ingesta (MG-124/MG-125).
 >
@@ -181,6 +181,15 @@ Durante la sesión del 25/08 hubo **OTRA IA/sesión editando este mismo repo sim
 ---
 
 ## 4. Cambios de la última sesión (lo más reciente primero)
+
+-44. **Revisión de API (martes) — dos mediciones, ningún fix propuesto** — 2026-12-01:
+    - **`lib/evalClassifier.ts` (161 líneas) + `lib/evalCache.ts` (133 líneas) no tienen consumidor.** El único import es su propio test (`evalClassifier.test.ts:2`, `evalCache.test.ts:15`) y `backend/package.json` no tiene script que los invoque (`dev`, `build`, `start`, `test`, `test:watch`, `setup-supabase`). Decisión de Felipe: son la herramienta con la que se mide la calidad del clasificador → falta el runner (`npm run eval`); si no, son 4 archivos / 294 líneas muertas.
+    - **Borde mes/ciclo contra `timestamptz`: medido $0, por eso NO se propone fix.** `transactions.date` es `timestamptz` (001_initial.sql:82) y `/v1/balance`, `/v1/budgets` y `/v1/transactions` filtran con strings `YYYY-MM-DD`, que PostgREST castea a **medianoche UTC**; la app en cambio lee el día con `wallYMD` (hora de pared). El desfase solo alcanza a compras hechas **21:00–23:59 Chile del último día** del mes/ciclo. Medición contra la API real (417 filas, 29-08 → 30-11): ciclo 20-10→19-11 expense **$1.525.170** y ciclo 20-11→19-12 **$651.965**, delta **$0** contra la suma por día local en ambos; 0 filas en el día 19 después de las 21:00. Se reevalúa solo si aparece una compra en esa franja (un fix con offset de -03:00 rompería las filas que guarda `chileWallStamp`).
+
+-43. **Reglas cortas ya aplican a comercios con sucursal (MG-127)** — 2026-12-01 — `backend/src/lib/merchantNorm.ts`, `merchantNorm.test.ts`:
+    - **El defecto.** `findBestRuleMatch` hacía `if (rn.length < 6) continue`, así que una regla escrita a mano como `uber` no matcheaba `UBER TRIP       Las Condes    CHL` ni `copec` matcheaba `COPEC 1234 Providencia`: el usuario corregía la categoría, la regla se guardaba y la siguiente compra del mismo comercio volvía a la cola de revisión. Medido en la revisión de hoy: 0 reglas cortas llegan a matchear por esa rama.
+    - **El fix.** Las reglas de ≥6 caracteres conservan la rama prefix/includes (sin cambios); las cortas solo matchean si son un **token completo** del merchant normalizado (`norm.split(" ")` → `tokens.includes(rn)`), con el desempate por regla más larga. `santa` vs `santander` sigue devolviendo null (test negativo conservado).
+    - **Verificación.** `npx vitest run src/lib/merchantNorm.test.ts` — nuevos casos `uber`/`UBER TRIP` y `copec`/`COPEC 1234`; negativos `<6` no-token intactos. Gate completo en `main`: backend **443/443** (45 files), `tsc` 0; mobile **131/131** (15 files), `tsc` 0.
 
 -42. **Corregir un gasto ya no sigue sumando en "Revisar" (auditoría)** — 2026-12-01 — `mobile/src/lib/audit.ts`, `mobile/src/lib/audit.test.ts`:
     - **El defecto.** `classificationAudit` excluía de `requierenRevision` solo `duplicate`/`ignored` (`audit.ts:25`), mientras `reviewQueue` ya excluía `corrected`/`confirmed` desde MG-094. Medido: 1 `fallback` corregido + 1 pendiente → la tarjeta "Calidad de la clasificación" (`Categorias.tsx`) decía **Revisar 2** y la cola de Movimientos **1**. El usuario corregía el gasto y el número no bajaba: el mismo "número que miente" de MG-121/MG-123.
