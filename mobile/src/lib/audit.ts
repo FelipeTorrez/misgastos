@@ -24,6 +24,11 @@ const CONOCIDOS = new Set(["ai", "ai_cache", "rule", "fallback", "manual"]);
 /** Estados terminales: la fila ya se resolvió sola, no infla la cola de revisión. */
 const RESUELTAS = new Set(["duplicate", "ignored"]);
 
+/** El usuario ya cerró la fila (PATCH la marca corrected/confirmed). */
+function resueltaPorUsuario(tx: AuditTx): boolean {
+  return tx?.status === "corrected" || tx?.status === "confirmed";
+}
+
 function norm(tx: AuditTx): { source?: string | null; confidence?: number | null } {
   return {
     source: tx?.source ?? tx?.classification_source ?? null,
@@ -36,7 +41,8 @@ function norm(tx: AuditTx): { source?: string | null; confidence?: number | null
  * Reusa needsAudit/confidenceBand de classification.ts.
  * sinClasificar incluye null y cualquier source desconocido (parser, ai_error, ...).
  * requierenRevision incluye needsAudit(source) y status pending_review,
- * excluyendo duplicate/ignored (ya resueltas solas).
+ * excluyendo duplicate/ignored (ya resueltas solas) y corrected/confirmed
+ * (el usuario ya las corrigió).
  */
 export function classificationAudit(txs: AuditTx[]): ClassificationAudit {
   const list = Array.isArray(txs) ? txs : [];
@@ -59,7 +65,8 @@ export function classificationAudit(txs: AuditTx[]): ClassificationAudit {
     if (confidenceBand(n.confidence) === "baja") bajaConfianza++;
     // pending_review cuenta aunque source sea ai con confianza alta: la
     // ingesta puede mandar a revisión sin bajar confidence (payment_processor).
-    const resuelta = typeof t?.status === "string" && RESUELTAS.has(t.status);
+    const resuelta =
+      (typeof t?.status === "string" && RESUELTAS.has(t.status)) || resueltaPorUsuario(t);
     if (!resuelta && (needsAudit(n) || t?.status === "pending_review")) requierenRevision++;
   }
 
@@ -112,7 +119,7 @@ export function auditBuckets(a: ClassificationAudit): AuditBuckets {
 export function reviewQueue<T extends AuditTx>(txs: T[]): { items: T[]; count: number } {
   const list = Array.isArray(txs) ? txs : [];
   const items = list.filter((t) => {
-    if (t?.status === "corrected" || t?.status === "confirmed") return false;
+    if (resueltaPorUsuario(t)) return false;
     const n = norm(t);
     return needsAudit(n) || confidenceBand(n.confidence) === "baja";
   });
