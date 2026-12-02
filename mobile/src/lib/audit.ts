@@ -29,6 +29,28 @@ function resueltaPorUsuario(tx: AuditTx): boolean {
   return tx?.status === "corrected" || tx?.status === "confirmed";
 }
 
+/** Ya resuelta sola (duplicate/ignored) o por el usuario (corrected/confirmed). */
+function resuelta(tx: AuditTx): boolean {
+  return (typeof tx?.status === "string" && RESUELTAS.has(tx.status)) || resueltaPorUsuario(tx);
+}
+
+/**
+ * Predicado único de revisión: lo usan tanto la tarjeta (requierenRevision)
+ * como la cola (reviewQueue) para que no puedan contradecirse.
+ * Entra una tx con source no fiable (needsAudit), confianza baja o status
+ * pending_review (la ingesta puede mandar a revisión sin bajar confidence).
+ * Quedan fuera duplicate/ignored y corrected/confirmed.
+ */
+export function entraEnRevision(tx: AuditTx): boolean {
+  if (resuelta(tx)) return false;
+  const n = norm(tx);
+  return (
+    needsAudit(n) ||
+    confidenceBand(n.confidence) === "baja" ||
+    tx?.status === "pending_review"
+  );
+}
+
 function norm(tx: AuditTx): { source?: string | null; confidence?: number | null } {
   return {
     source: tx?.source ?? tx?.classification_source ?? null,
@@ -40,9 +62,9 @@ function norm(tx: AuditTx): { source?: string | null; confidence?: number | null
  * Agregado de procedencia de la clasificación.
  * Reusa needsAudit/confidenceBand de classification.ts.
  * sinClasificar incluye null y cualquier source desconocido (parser, ai_error, ...).
- * requierenRevision incluye needsAudit(source) y status pending_review,
- * excluyendo duplicate/ignored (ya resueltas solas) y corrected/confirmed
- * (el usuario ya las corrigió).
+ * requierenRevision usa entraEnRevision(): source no fiable, confianza baja o
+ * status pending_review, excluyendo duplicate/ignored (ya resueltas solas) y
+ * corrected/confirmed (el usuario ya las corrigió).
  */
 export function classificationAudit(txs: AuditTx[]): ClassificationAudit {
   const list = Array.isArray(txs) ? txs : [];
@@ -63,11 +85,9 @@ export function classificationAudit(txs: AuditTx[]): ClassificationAudit {
     else if (src === "fallback") fallback++;
     if (!src || !CONOCIDOS.has(src)) sinClasificar++;
     if (confidenceBand(n.confidence) === "baja") bajaConfianza++;
-    // pending_review cuenta aunque source sea ai con confianza alta: la
-    // ingesta puede mandar a revisión sin bajar confidence (payment_processor).
-    const resuelta =
-      (typeof t?.status === "string" && RESUELTAS.has(t.status)) || resueltaPorUsuario(t);
-    if (!resuelta && (needsAudit(n) || t?.status === "pending_review")) requierenRevision++;
+    // Mismo predicado que la cola: pending_review cuenta aunque source sea ai
+    // con confianza alta (la ingesta puede mandar a revisión sin bajar confidence).
+    if (entraEnRevision(t)) requierenRevision++;
   }
 
   return {
@@ -111,18 +131,13 @@ export function auditBuckets(a: ClassificationAudit): AuditBuckets {
 
 /**
  * Cola de revisión: lo que la IA clasificó dudoso.
- * Excluye lo ya resuelto por el usuario (confirmed/corrected): PATCH limpia
- * review_reason, pero una tx corregida no debe seguir sumando en la cola.
- * Incluye needsAudit(tx) o confianza baja, ordenado por
- * confianza ascendente (null/ausente primero).
+ * Usa el mismo predicado que la tarjeta (entraEnRevision): source no fiable,
+ * confianza baja o status pending_review; sin duplicate/ignored ni
+ * corrected/confirmed. Ordenado por confianza ascendente (null/ausente primero).
  */
 export function reviewQueue<T extends AuditTx>(txs: T[]): { items: T[]; count: number } {
   const list = Array.isArray(txs) ? txs : [];
-  const items = list.filter((t) => {
-    if (resueltaPorUsuario(t)) return false;
-    const n = norm(t);
-    return needsAudit(n) || confidenceBand(n.confidence) === "baja";
-  });
+  const items = list.filter(entraEnRevision);
   items.sort((a, b) => {
     const ca = norm(a).confidence;
     const cb = norm(b).confidence;

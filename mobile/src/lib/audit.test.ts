@@ -193,4 +193,14 @@ describe("reviewQueue", () => {
     expect(count).toBe(1);
     expect(items[0].status).toBe("pending_review");
   });
+
+  it("ai 0.95 pending_review entra en la cola igual que en la tarjeta", () => {
+    const txs = [{ source: "ai", confidence: 0.95, status: "pending_review" }];
+    expect(classificationAudit(txs).requierenRevision).toBe(1);
+    expect(reviewQueue(txs).count).toBe(1);
+    // Control: confirmada con la misma confianza sigue fuera de ambos.
+    const confirmada = [{ source: "ai", confidence: 0.95, status: "confirmed" }];
+    expect(classificationAudit(confirmada).requierenRevision).toBe(0);
+    expect(reviewQueue(confirmada).count).toBe(0);
+  });
 });
