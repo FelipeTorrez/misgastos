@@ -11,6 +11,7 @@ import { allowlistHit } from "./allowlist.js";
 import { inferDirection } from "../../ai/prompts/agente-financiero.js";
 import { resolveType, resolveStatus } from "./classify.js";
 import { chileWallStamp } from "../../lib/dateRange.js";
+import { replyDbError } from "../../lib/http.js";
 
 function toTitleCase(s: string): string {
   return s.split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
@@ -695,10 +696,13 @@ export async function ingestionRoutes(app: FastifyInstance) {
     }
     const builder: any = supabase.from("raw_events").select("*").eq("user_id", userId).order("received_at", { ascending: false });
     if (typeof builder.range === "function") {
-      const { data } = await builder.range(offset, offset + limit - 1);
+      const { data, error } = await builder.range(offset, offset + limit - 1);
+      // data ?? [] publicaría "no hay eventos" cuando en realidad falló la lectura.
+      if (error) return replyDbError(reply, error);
       return data ?? [];
     }
-    const { data } = await builder.limit(offset + limit);
+    const { data, error } = await builder.limit(offset + limit);
+    if (error) return replyDbError(reply, error);
     return ((data ?? []) as any[]).slice(offset, offset + limit);
   });
   app.post("/v1/raw-events/:id/reprocess", async (req: any, reply) => {

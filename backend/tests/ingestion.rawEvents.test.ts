@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
+const db = vi.hoisted(() => ({ error: null as any }));
+
 const store: Record<string, any[]> = {
   raw_events: [],
   transactions: [],
@@ -33,9 +35,13 @@ function query(table: string) {
         return { data: row, error: null };
       }
       const found = store[table].find(r => filters.every((fn: any) => fn(r)));
-      return { data: found ?? null, error: null };
+      return { data: db.error ? null : found ?? null, error: db.error ?? null };
     },
     then: (resolve: any) => {
+      if (db.error) {
+        resolve({ data: null, error: db.error });
+        return;
+      }
       let rows = [...store[table]];
       for (const f of filters) rows = rows.filter(f);
       if (updatePatch) {
@@ -58,6 +64,7 @@ import app from "../src/index.js";
 
 beforeEach(() => {
   reset();
+  db.error = null;
   for (let i = 1; i <= 5; i++) {
     store.raw_events.push({
       id: `re-${i}`,
@@ -86,6 +93,13 @@ describe("GET /v1/raw-events paginación limit/offset", () => {
     // clamp no rompe: devuelve todo lo disponible como array
     expect(Array.isArray(JSON.parse(res2.body))).toBe(true);
     expect(JSON.parse(res2.body).length).toBe(5);
+  });
+
+  it("fallo de lectura → 503, no lista vacía", async () => {
+    db.error = { message: "rls denied" };
+    const res = await app.inject({ method: "GET", url: "/v1/raw-events" });
+    expect(res.statusCode).toBe(503);
+    expect(JSON.parse(res.body)).toMatchObject({ error: "rls denied", code: "db_unavailable" });
   });
 });
 

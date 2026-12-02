@@ -1,14 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import Fastify from "fastify";
 
-const { mockRules, nextId } = vi.hoisted(() => {
+const { mockRules, nextId, db } = vi.hoisted(() => {
   const mockRules: any[] = [];
-  return { mockRules, nextId: { v: 1 } };
+  return { mockRules, nextId: { v: 1 }, db: { error: null as any } };
 });
 
 vi.mock("../../lib/supabase.js", () => {
   // ids de regla con forma de uuid: las rutas PATCH/DELETE validan :id.
   const mkId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const listResult = () => db.error
+    ? { data: null, error: db.error }
+    : { data: [...mockRules].sort((a: any, b: any) => (b.hits_count ?? 0) - (a.hits_count ?? 0)), error: null };
   const query = (_table: string) => {
     return {
       select: () => ({
@@ -21,9 +24,9 @@ vi.mock("../../lib/supabase.js", () => {
           }),
           order: (_f: string, _opts: any) => ({
             order: (_f2: string, _opts2: any) => ({
-              then: (cb: any) => cb({ data: [...mockRules].sort((a: any, b: any) => (b.hits_count ?? 0) - (a.hits_count ?? 0)), error: null })
+              then: (cb: any) => cb(listResult())
             }),
-            then: (cb: any) => cb({ data: [...mockRules].sort((a: any, b: any) => (b.hits_count ?? 0) - (a.hits_count ?? 0)), error: null })
+            then: (cb: any) => cb(listResult())
           }),
         }),
         then: (cb: any) => cb({ data: [...mockRules], error: null })
@@ -77,6 +80,7 @@ describe("Phase 8 — Rules CRUD API", () => {
   beforeEach(async () => {
     mockRules.length = 0;
     nextId.v = 1;
+    db.error = null;
     app = Fastify();
     await app.register(ruleRoutes);
   });
@@ -101,6 +105,13 @@ describe("Phase 8 — Rules CRUD API", () => {
     const res = await app.inject({ method: "GET", url: "/v1/rules" });
     expect(res.statusCode).toBe(200);
     expect(res.json().length).toBe(2);
+  });
+
+  it("GET /v1/rules con fallo de DB → 503, no lista vacía", async () => {
+    db.error = { message: "rls denied" };
+    const res = await app.inject({ method: "GET", url: "/v1/rules" });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ error: "rls denied", code: "db_unavailable" });
   });
 
   it("PATCH /v1/rules/:id actualiza categoría", async () => {

@@ -5,6 +5,7 @@ import { supabase, getUserId } from "../../lib/supabase.js";
 import { mockStore } from "../../lib/mockStore.js";
 import { normalizeMerchant } from "../../lib/merchantNorm.js";
 import { UuidParam } from "../../lib/queryDates.js";
+import { replyDbError } from "../../lib/http.js";
 
 const CreateRule = z.object({
   merchant_normalized: z.string().min(1).max(100).transform(v => normalizeMerchant(v)),
@@ -18,10 +19,13 @@ const UpdateRule = z.object({
 });
 
 export async function ruleRoutes(app: FastifyInstance) {
-  app.get("/v1/rules", async (req: any) => {
+  app.get("/v1/rules", async (req: any, reply) => {
     const userId = getUserId(req);
     if (isMockMode) return mockStore.listRules(userId);
-    const { data } = await supabase.from("rules").select("*").eq("user_id", userId).order("hits_count", { ascending: false }).order("created_at", { ascending: false });
+    const { data, error } = await supabase.from("rules").select("*").eq("user_id", userId).order("hits_count", { ascending: false }).order("created_at", { ascending: false });
+    // Un fallo de lectura no es "no hay reglas": la UI diría "No hay reglas aún"
+    // aunque existan. 503 para que el cliente muestre error, no lista vacía.
+    if (error) return replyDbError(reply, error);
     return data ?? [];
   });
 

@@ -1,15 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import Fastify from "fastify";
 
-const { settingsRows } = vi.hoisted(() => {
+const { settingsRows, db } = vi.hoisted(() => {
   let rows: any[] = [];
-  return { settingsRows: rows };
+  return { settingsRows: rows, db: { error: null as any } };
 });
 
 vi.mock("../../lib/supabase.js", () => {
   const query = () => {
     const eq = (f: string, v: any) => ({
-      limit: async () => ({ data: settingsRows.filter((r: any) => r[f] === v), error: null }),
+      limit: async () => (db.error
+        ? { data: null, error: db.error }
+        : { data: settingsRows.filter((r: any) => r[f] === v), error: null }),
     });
     return {
       select: (_c: string) => ({ eq }),
@@ -36,6 +38,7 @@ describe("Config ciclo de facturación — Settings API", () => {
 
   beforeEach(async () => {
     settingsRows.length = 0;
+    db.error = null;
     app = Fastify();
     await app.register(settingsRoutes);
   });
@@ -74,5 +77,20 @@ describe("Config ciclo de facturación — Settings API", () => {
   it("PUT valida día fuera de rango 1..28", async () => {
     const res = await app.inject({ method: "PUT", url: "/v1/settings", payload: { billing_cycle_day: 30 } });
     expect(res.statusCode).toBe(400);
+  });
+
+  it("GET /v1/settings con fallo de DB → 503, no null", async () => {
+    db.error = { message: "rls denied" };
+    const res = await app.inject({ method: "GET", url: "/v1/settings" });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ error: "rls denied", code: "db_unavailable" });
+  });
+
+  it("PUT /v1/settings con fallo al leer la fila → 503 y no inserta", async () => {
+    db.error = { message: "rls denied" };
+    const res = await app.inject({ method: "PUT", url: "/v1/settings", payload: { billing_cycle_day: 20 } });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ code: "db_unavailable" });
+    expect(settingsRows.length).toBe(0);
   });
 });

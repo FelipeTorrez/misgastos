@@ -2,6 +2,7 @@ import { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { supabase, getUserId, isMockMode } from "../../lib/supabase.js";
 import { mockStore } from "../../lib/mockStore.js";
+import { replyDbError } from "../../lib/http.js";
 
 const UpdateSettings = z.object({
   billing_cycle_day: z.number().int().min(1).max(28).optional(),
@@ -9,10 +10,13 @@ const UpdateSettings = z.object({
 });
 
 export async function settingsRoutes(app: FastifyInstance) {
-  app.get("/v1/settings", async (req: any) => {
+  app.get("/v1/settings", async (req: any, reply) => {
     const userId = getUserId(req);
     if (isMockMode) return mockStore.getSettings(userId);
-    const { data } = await supabase.from("user_settings").select("*").eq("user_id", userId).limit(1);
+    const { data, error } = await supabase.from("user_settings").select("*").eq("user_id", userId).limit(1);
+    // Sin fila => null (usuario nuevo). Con error de DB => 503: null haría creer
+    // que no hay configuración y la UI la mostraría por defecto.
+    if (error) return replyDbError(reply, error);
     const row = (data ?? [])[0];
     if (!row) return null;
     return { user_id: row.user_id, billing_cycle_day: row.billing_cycle_day, billing_cycle_enabled: row.billing_cycle_enabled };
@@ -25,7 +29,9 @@ export async function settingsRoutes(app: FastifyInstance) {
 
     if (isMockMode) return mockStore.upsertSettings(userId, parsed.data as any);
 
-    const { data: existing } = await supabase.from("user_settings").select("id").eq("user_id", userId).limit(1);
+    const { data: existing, error: readError } = await supabase.from("user_settings").select("id").eq("user_id", userId).limit(1);
+    // Si no sabemos si ya hay fila, insertar crearía una segunda user_settings.
+    if (readError) return replyDbError(reply, readError);
     const row = (existing ?? [])[0];
     const payload: any = {
       ...parsed.data,
