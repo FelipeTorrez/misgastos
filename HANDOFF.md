@@ -1,6 +1,8 @@
 # HANDOFF — Contexto completo para continuar desarrollo
 
-> Última actualización: 2026-12-01 — **Reglas cortas (Uber, Copec) ya aplican a comercios con sucursal (MG-127) + corregir un gasto baja el contador "Revisar" (MG-126)** ✅ — backend `443/443` (45 files) · `tsc --noEmit` 0 · mobile `131/131` (15 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 4 commits atrás: Railway y el APK siguen con la versión anterior). Ver §4 (-43 y -42), que también deja el hallazgo de la revisión de API del 01-12.
+> Última actualización: 2026-12-02 — **La cola de revisión ya cuenta los `pending_review` que cuenta la tarjeta** ✅ — backend `447/447` (45 files) · `tsc --noEmit` 0 · mobile `136/136` (15 files) · `tsc --noEmit` 0 · **en el árbol de trabajo, sin commit ni push** (no se salió a red, DB ni servicios: prohibido en esta tarea). Ver §4 (-45).
+>
+> Anterior (2026-12-01) — **Reglas cortas (Uber, Copec) ya aplican a comercios con sucursal (MG-127) + corregir un gasto baja el contador "Revisar" (MG-126)** ✅ — backend `443/443` (45 files) · `tsc --noEmit` 0 · mobile `131/131` (15 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 4 commits atrás: Railway y el APK siguen con la versión anterior). Ver §4 (-43 y -42), que también deja el hallazgo de la revisión de API del 01-12.
 >
 > Anterior (2026-11-30) — **Cache de clasificación y auditoría: dos números que mentían (MG-121/MG-123)** ✅ — backend `424/424` (45 files) · `tsc --noEmit` 0 · mobile `130/130` (15 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 4 commits atrás: Railway y el APK siguen con la versión anterior). Ver §4 (-41), que también deja los dos hallazgos de la revisión de ingesta (MG-124/MG-125).
 >
@@ -35,7 +37,7 @@
 | Backend | Node.js + Fastify + tsx (watch) + Node 22 en Railway (prod), Zod para validación |
 | DB | Supabase (Postgres + RLS) — **conectada en cloud (proyecto bqnktrfwoxetbirrodmo), modo real activo** |
 | AI | Groq API (`qwen/qwen3.8-27b` actual, antes `llama-3.1-70b`) con fallback mock — **Groq real activo** |
-| Tests | Vitest — **404/404 passing** (44 files) · mobile `101/101` (12 files) · `mobile: tsc --noEmit` **0 errores** · `tests/ingestion.guard.test.ts` + `tests/agent-financiero.test.ts` + `src/modules/{settings,ranges}` |
+| Tests | Vitest — **447/447 passing** (45 files) · mobile `136/136` (15 files) · `mobile: tsc --noEmit` **0 errores** · `tests/ingestion.guard.test.ts` + `tests/agent-financiero.test.ts` + `src/modules/{settings,ranges}` |
 
 ### Estado de fases
 - ✅ Phase 0: Spec + ADRs 001–007 (`spec/`, `docs/decisions/`)
@@ -181,6 +183,11 @@ Durante la sesión del 25/08 hubo **OTRA IA/sesión editando este mismo repo sim
 ---
 
 ## 4. Cambios de la última sesión (lo más reciente primero)
+
+-45. **La cola de revisión ya cuenta los `pending_review` que cuenta la tarjeta** — 2026-12-02 — `mobile/src/lib/audit.ts`, `mobile/src/lib/audit.test.ts`:
+    - **El defecto.** `classificationAudit` sumaba `status === 'pending_review'` a `requierenRevision` desde MG-123 (`audit.ts:70`), pero `reviewQueue` no: un gasto que la ingesta mandó a revisión con `source:'ai'` y confianza 0.95 (caso `payment_processor`) salía en la tarjeta "Revisar" de Categorías y **no** en la cola "Revisar" de Movimientos. Mismo "dos números que se contradicen" de MG-121/123/126.
+    - **El fix.** Predicado único `entraEnRevision(tx)` (`audit.ts:44`) — `needsAudit` ∪ confianza baja ∪ `pending_review`, menos `duplicate`/`ignored` y `corrected`/`confirmed` — usado por `requierenRevision` (`audit.ts:86`) y por `reviewQueue()` (`audit.ts:140`). Así no pueden volver a divergir.
+    - **Verificación.** `cd mobile; npx vitest run src/lib/audit.test.ts` → **16/16**: caso nuevo `{source:'ai',confidence:0.95,status:'pending_review'}` → tarjeta 1 y cola 1 (antes 1 y 0), control `{...status:'confirmed'}` → 0 y 0; casos `corrected`/`confirmed` y lista vacía intactos. Gate: backend **447/447** (45 files) + `tsc` 0, mobile **136/136** (15 files) + `tsc` 0. Sin commit/push; no se tocó red, DB ni servicios.
 
 -44. **Revisión de API (martes) — dos mediciones, ningún fix propuesto** — 2026-12-01:
     - **`lib/evalClassifier.ts` (161 líneas) + `lib/evalCache.ts` (133 líneas) no tienen consumidor.** El único import es su propio test (`evalClassifier.test.ts:2`, `evalCache.test.ts:15`) y `backend/package.json` no tiene script que los invoque (`dev`, `build`, `start`, `test`, `test:watch`, `setup-supabase`). Decisión de Felipe: son la herramienta con la que se mide la calidad del clasificador → falta el runner (`npm run eval`); si no, son 4 archivos / 294 líneas muertas.
@@ -673,7 +680,7 @@ PLAN-dev-client-fix.md                        → análisis root cause native mo
 Invoke-RestMethod http://localhost:3000/health
 
 # 2. Tests verdes?
-powershell -ExecutionPolicy Bypass -Command "cd backend; npx vitest run"    # esperar: 44 files, 404 tests passed (incluye ingestion.guard + agent-financiero + settings/ranges + ingestion.pending + budgets/routes)
+powershell -ExecutionPolicy Bypass -Command "cd backend; npx vitest run"    # esperar: 45 files, 447 tests passed (incluye ingestion.guard + agent-financiero + settings/ranges + ingestion.pending + budgets/routes)
 
 # 3. Flujo reglas funciona?
 Invoke-RestMethod -Uri http://localhost:3000/v1/rules -Method POST -Headers @{"Content-Type"="application/json"} -Body '{"merchant_normalized":"test","preferred_category_id":"00000000-0000-0000-0000-000000000001"}'
