@@ -7,6 +7,7 @@ import { MIcon } from "../components/ui/MIcon";
 import { UserSettings, fetchSettings, saveSettings } from "../lib/useShellData";
 import { currentCycle, rangeLabel } from "../lib/billingCycle";
 import { hasPermission, requestPermission, simulateBankNotification, resendActive, postTestNotificationVisible } from "../native/NotificationListener";
+import { countTransactions, confirmMessage, cleanAllTransactions, cleanSummary } from "../lib/cleanBase";
 
 export function Config({ devMode, setDevMode, onNavigate, onReload, settings, onCycleChange }: {
   devMode: boolean;
@@ -23,6 +24,8 @@ export function Config({ devMode, setDevMode, onNavigate, onReload, settings, on
   const [cycleDay, setCycleDay] = useState(settings?.billing_cycle_day ?? 20);
   const [cycleEnabled, setCycleEnabled] = useState<boolean | null>(settings?.billing_cycle_enabled ?? null);
   const [cycleMsg, setCycleMsg] = useState<string | null>(null);
+  const [cleanMsg, setCleanMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const [cleaning, setCleaning] = useState(false);
 
   useEffect(() => {
     fetch(`${API_URL}/health`).then(r => r.json()).then(setHealth).catch(e => setError(String(e.message ?? e)));
@@ -53,6 +56,44 @@ export function Config({ devMode, setDevMode, onNavigate, onReload, settings, on
     } catch (e: any) {
       setSimMsg(`Error: ${e?.message ?? e}`);
       setTimeout(() => setSimMsg(null), 3000);
+    }
+  }
+
+  async function runClean() {
+    setCleaning(true);
+    setCleanMsg({ text: "Borrando…", ok: true });
+    try {
+      const r = await cleanAllTransactions(fetch, API_URL);
+      const msg = cleanSummary(r);
+      setCleanMsg({ text: msg, ok: r.remaining === 0 });
+      Alert.alert(r.remaining === 0 ? "Base limpia" : "Quedaron movimientos", msg);
+    } catch (e: any) {
+      const msg = `Error: ${String(e?.message ?? e)}`;
+      setCleanMsg({ text: msg, ok: false });
+      Alert.alert("Error", msg);
+    } finally {
+      setCleaning(false);
+      // Refresca aunque el bucle haya fallado a mitad: hay filas ya borradas.
+      onReload?.();
+    }
+  }
+
+  // El total se cuenta ANTES de confirmar (el GET default 200 borraba solo una
+  // página y la alerta mentía sobre lo que quedaba).
+  async function confirmClean() {
+    if (cleaning) return;
+    try {
+      const { count, truncated } = await countTransactions(fetch, API_URL);
+      if (count === 0) {
+        Alert.alert("Limpiar base", "No hay movimientos para borrar.");
+        return;
+      }
+      Alert.alert("Limpiar base", confirmMessage(count, truncated), [
+        { text: "Cancelar", style: "cancel" },
+        { text: "Borrar todo", style: "destructive", onPress: () => { void runClean(); } },
+      ]);
+    } catch (e: any) {
+      Alert.alert("Error", String(e?.message ?? e));
     }
   }
 
@@ -121,31 +162,13 @@ export function Config({ devMode, setDevMode, onNavigate, onReload, settings, on
         <Text style={s.h2}>Datos</Text>
         <Text style={s.muted}>Borra todos los movimientos de prueba</Text>
         <TouchableOpacity
-          style={[s.devBtn, { backgroundColor: "rgba(248,113,113,0.12)", borderColor: C.negative, marginTop: 10 }]}
-          onPress={() => {
-            Alert.alert("Limpiar base", "¿Borrar TODOS los movimientos? No se puede deshacer.", [
-              { text: "Cancelar", style: "cancel" },
-              {
-                text: "Borrar todo", style: "destructive", onPress: async () => {
-                  try {
-                    const r = await fetch(`${API_URL}/v1/transactions`);
-                    const list = await r.json();
-                    let ok = 0;
-                    for (const t of list as any[]) {
-                      const del = await fetch(`${API_URL}/v1/transactions/${t.id}`, { method: "DELETE" });
-                      if (del.ok) ok++;
-                    }
-                    Alert.alert("Listo", `Borrados ${ok} movimientos`);
-                  } catch (e: any) {
-                    Alert.alert("Error", String(e?.message ?? e));
-                  }
-                }
-              }
-            ]);
-          }}
+          disabled={cleaning}
+          style={[s.devBtn, { backgroundColor: "rgba(248,113,113,0.12)", borderColor: C.negative, marginTop: 10, opacity: cleaning ? 0.6 : 1 }]}
+          onPress={confirmClean}
         >
-          <Text style={[s.devBtnText, { color: C.negative }]}>Limpiar base</Text>
+          <Text style={[s.devBtnText, { color: C.negative }]}>{cleaning ? "Borrando…" : "Limpiar base"}</Text>
         </TouchableOpacity>
+        {cleanMsg && <Text style={[s.muted, { color: cleanMsg.ok ? C.positive : C.negative, marginTop: 8 }]}>{cleanMsg.text}</Text>}
       </Card>
 
       <Card style={{ marginTop: 12 }}>
