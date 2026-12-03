@@ -1,7 +1,8 @@
 import { View, Text, FlatList, StyleSheet, TouchableOpacity, Alert, TextInput } from "react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { API_URL } from "../lib/supabase";
 import { fetchCategories, Category } from "../lib/categories";
+import { filterRules } from "../lib/rulesSearch";
 
 export function Reglas() {
   const [rules, setRules] = useState<any[]>([]);
@@ -9,6 +10,9 @@ export function Reglas() {
   const [editingRule, setEditingRule] = useState<any>(null);
   const [newMerchant, setNewMerchant] = useState("");
   const [showCreate, setShowCreate] = useState(false);
+  const [q, setQ] = useState("");
+
+  const filteredRules = useMemo(() => filterRules(rules, q, categories), [rules, q, categories]);
 
   useEffect(() => {
     loadRules();
@@ -142,10 +146,28 @@ export function Reglas() {
       <Text style={s.title}>Reglas Personales</Text>
       <Text style={s.muted}>Merchant → Categoría. El AI las aplicará automáticamente.</Text>
 
+      <TextInput
+        style={s.search}
+        value={q}
+        onChangeText={setQ}
+        placeholder="Buscar por comercio o categoría..."
+        placeholderTextColor="#6b7280"
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
+      {rules.length > 0 && (
+        <Text style={s.counter}>{filteredRules.length} de {rules.length}</Text>
+      )}
+
       <FlatList
-        data={rules}
+        data={filteredRules}
         keyExtractor={i => i.id}
-        ListEmptyComponent={<Text style={[s.muted, { marginTop: 40, textAlign: "center" }]}>No hay reglas aún. Crea una para empezar.</Text>}
+        keyboardShouldPersistTaps="handled"
+        ListEmptyComponent={
+          rules.length === 0
+            ? <Text style={[s.muted, { marginTop: 40, textAlign: "center" }]}>No hay reglas aún. Crea una para empezar.</Text>
+            : <Text style={[s.muted, { marginTop: 40, textAlign: "center" }]}>Ninguna regla coincide con “{q.trim()}”.</Text>
+        }
         renderItem={({ item }) => (
           <View style={s.ruleCard}>
             <View style={{ flex: 1 }}>
@@ -174,6 +196,8 @@ const s = StyleSheet.create({
   bg: { flex: 1, backgroundColor: "#0b0e14", padding: 16 },
   title: { color: "#fff", fontSize: 22, fontWeight: "800", marginBottom: 4 },
   muted: { color: "#9ca3af", fontSize: 13, marginBottom: 8 },
+  search: { backgroundColor: "#111827", padding: 12, borderRadius: 10, color: "#fff", fontSize: 14, marginBottom: 8 },
+  counter: { color: "#6b7280", fontSize: 12, marginBottom: 8 },
   ruleCard: { backgroundColor: "#111827", padding: 14, borderRadius: 12, flexDirection: "row", alignItems: "center", marginBottom: 8 },
   ruleMerchant: { color: "#fff", fontWeight: "700", fontSize: 16 },
   ruleCat: { color: "#10b981", fontSize: 13, marginTop: 2 },
