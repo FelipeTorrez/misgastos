@@ -1,6 +1,8 @@
 # HANDOFF — Contexto completo para continuar desarrollo
 
-> Última actualización: 2026-12-02 — **La cola de revisión ya cuenta los `pending_review` que cuenta la tarjeta (MG-130) + `/v1/rules` y `/v1/settings` responden 503 si la base falla (MG-129)** ✅ — backend `447/447` (45 files) · `tsc --noEmit` 0 · mobile `136/136` (15 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 5 commits atrás tras este commit de docs: Railway y el APK siguen con la versión anterior). Ver §4 (-45).
+> Última actualización: 2026-12-03 — **Config: el ciclo ya no dice "Ciclo actualizado" si el PUT falla** ✅ — mobile `150/150` (17 files) · `tsc --noEmit` 0 · backend sin cambios ni corrida (no tocado) · **en el árbol de trabajo, sin commit/push y sin verificación en device** (la tarea prohíbe red/base). Ver §4 (-46).
+>
+> Anterior (2026-12-02) — **La cola de revisión ya cuenta los `pending_review` que cuenta la tarjeta (MG-130) + `/v1/rules` y `/v1/settings` responden 503 si la base falla (MG-129)** ✅ — backend `447/447` (45 files) · `tsc --noEmit` 0 · mobile `136/136` (15 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 5 commits atrás tras este commit de docs: Railway y el APK siguen con la versión anterior). Ver §4 (-45).
 >
 > Anterior (2026-12-01) — **Reglas cortas (Uber, Copec) ya aplican a comercios con sucursal (MG-127) + corregir un gasto baja el contador "Revisar" (MG-126)** ✅ — backend `443/443` (45 files) · `tsc --noEmit` 0 · mobile `131/131` (15 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 4 commits atrás: Railway y el APK siguen con la versión anterior). Ver §4 (-43 y -42), que también deja el hallazgo de la revisión de API del 01-12.
 >
@@ -37,7 +39,7 @@
 | Backend | Node.js + Fastify + tsx (watch) + Node 22 en Railway (prod), Zod para validación |
 | DB | Supabase (Postgres + RLS) — **conectada en cloud (proyecto bqnktrfwoxetbirrodmo), modo real activo** |
 | AI | Groq API (`qwen/qwen3.8-27b` actual, antes `llama-3.1-70b`) con fallback mock — **Groq real activo** |
-| Tests | Vitest — **447/447 passing** (45 files) · mobile `136/136` (15 files) · `mobile: tsc --noEmit` **0 errores** · `tests/ingestion.guard.test.ts` + `tests/agent-financiero.test.ts` + `src/modules/{settings,ranges}` |
+| Tests | Vitest — **447/447 passing** (45 files) · mobile `150/150` (17 files) · `mobile: tsc --noEmit` **0 errores** · `tests/ingestion.guard.test.ts` + `tests/agent-financiero.test.ts` + `src/modules/{settings,ranges}` |
 
 ### Estado de fases
 - ✅ Phase 0: Spec + ADRs 001–007 (`spec/`, `docs/decisions/`)
@@ -183,6 +185,11 @@ Durante la sesión del 25/08 hubo **OTRA IA/sesión editando este mismo repo sim
 ---
 
 ## 4. Cambios de la última sesión (lo más reciente primero)
+
+-46. **Config: el ciclo decía "Ciclo actualizado" aunque el PUT fallara** — 2026-12-03 — `mobile/src/screens/Config.tsx`:
+    - **El defecto.** `saveCycle` (`Config.tsx:41`) ignoraba el retorno de `saveSettings`, que devuelve `null` ante `!r.ok` o excepción (`lib/useShellData.ts:197-202`). Con la base caída el PUT ya responde **503** (MG-129), pero la pantalla aplicaba igual `cycleDay`/`cycleEnabled` con los valores pedidos, mostraba "Ciclo actualizado" en verde, llamaba `onCycleChange` y el switch quedaba prendido: al reabrir la app volvía al mes y el usuario creía haber perdido la configuración. Medido: 1 de 1 escrituras de settings ignoraba el `null`.
+    - **El fix.** Se guardan `prevDay`/`prevEnabled` antes del `await`; si `saved === null` se revierten ambos estados, se muestra **"No se pudo guardar el ciclo"** con `C.negative` (sin `setTimeout`, queda visible) y se retorna antes de `onCycleChange`. En éxito se aplican los valores **normalizados del backend** (`saved.billing_cycle_day`/`billing_cycle_enabled`, no los pedidos), así el Switch y los +/- muestran el estado del backend. `cycleMsg` pasa de `string` a `{text, ok}` (mismo patrón que `cleanMsg`) para elegir color. Backend y cálculo del ciclo (`billingCycle.ts`) intactos.
+    - **Verificación.** `cd mobile; npm test` → **17 files / 150 tests passed**; `npx tsc --noEmit` → **0 errores**. Sin runner de componentes en mobile, así que `saveCycle` sigue sin test propio; falta la prueba en device con modo avión (apagar la red → Config → prender el switch: debe salir el error en rojo y el switch volver atrás). Sin red/base/prod.
 
 -45. **La cola de revisión ya cuenta los `pending_review` que cuenta la tarjeta** — 2026-12-02 — `mobile/src/lib/audit.ts`, `mobile/src/lib/audit.test.ts`:
     - **El defecto.** `classificationAudit` sumaba `status === 'pending_review'` a `requierenRevision` desde MG-123 (`audit.ts:70`), pero `reviewQueue` no: un gasto que la ingesta mandó a revisión con `source:'ai'` y confianza 0.95 (caso `payment_processor`) salía en la tarjeta "Revisar" de Categorías y **no** en la cola "Revisar" de Movimientos. Mismo "dos números que se contradicen" de MG-121/123/126.
@@ -584,6 +591,7 @@ Durante la sesión del 25/08 hubo **OTRA IA/sesión editando este mismo repo sim
 - **Mobile**: `PeriodPager` (chevrons → `shiftCycle` 20→20 o mes), `DateRangePicker` (calendario custom, sin deps nativas → sin prebuild), `CyclePrompt` (prompt al primer uso "¿tu ciclo de facturación?"), `Presupuesto` solo lectura en rango, `Config` card ciclo. Default: ciclo activo → ciclo actual; inactivo → mes; nunca configurado → prompt una vez.
 - **Verificación**: `171/171` (22 files), `tsc` 0. Migración 006 aplicada a Supabase + **push → Railway autodeploy OK** (health prod `0.4.1-finan`, `/v1/settings` + `from`/`to` verificados en prod).
 - **UX (2026-09-04)**: `PeriodPager` añade segmented **`Ciclo|Mes`** para volver a la vista mensual con el ciclo activo + `DateRangePicker` header muestra el nombre del mes (`Septiembre 2026`). Verificado on-device (APK release, `uiautomator`). Ver §4 (-19).
+- **Escritura honesta (2026-12-03)**: el card `Config` ya no afirma "Ciclo actualizado" si el PUT falla — revierte al último estado del backend y muestra el error en rojo. Ver §4 (-46).
 
 ### U0 — Design System ✅ 100%
 - Tokens, paleta, 11 componentes ui, GaleriaUI — verificado on-device (iconos MCI, chevrons, FAB, chip IA)

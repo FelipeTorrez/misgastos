@@ -23,7 +23,7 @@ export function Config({ devMode, setDevMode, onNavigate, onReload, settings, on
   const [simMsg, setSimMsg] = useState<string | null>(null);
   const [cycleDay, setCycleDay] = useState(settings?.billing_cycle_day ?? 20);
   const [cycleEnabled, setCycleEnabled] = useState<boolean | null>(settings?.billing_cycle_enabled ?? null);
-  const [cycleMsg, setCycleMsg] = useState<string | null>(null);
+  const [cycleMsg, setCycleMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [cleanMsg, setCleanMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [cleaning, setCleaning] = useState(false);
 
@@ -36,13 +36,24 @@ export function Config({ devMode, setDevMode, onNavigate, onReload, settings, on
   }, []);
 
   const cyclePreview = currentCycle(cycleDay);
-  const notifyCycle = (m: string) => { setCycleMsg(m); setTimeout(() => setCycleMsg(null), 2400); };
+  const notifyCycle = (m: string) => { setCycleMsg({ text: m, ok: true }); setTimeout(() => setCycleMsg(null), 2400); };
 
   async function saveCycle(day: number, enabled: boolean | null) {
+    const prevDay = cycleDay;
+    const prevEnabled = cycleEnabled;
+    setCycleMsg(null);
     const saved = await saveSettings({ billing_cycle_day: day, billing_cycle_enabled: enabled });
-    setCycleDay(saved?.billing_cycle_day ?? day);
-    setCycleEnabled(saved?.billing_cycle_enabled ?? enabled);
-    if (saved) onCycleChange?.(saved.billing_cycle_day, saved.billing_cycle_enabled === true);
+    if (!saved) {
+      // El PUT falló (p.ej. 503 con la DB caída): no se aplica nada y el switch/botones
+      // vuelven al último estado confirmado por el backend.
+      setCycleDay(prevDay);
+      setCycleEnabled(prevEnabled);
+      setCycleMsg({ text: "No se pudo guardar el ciclo", ok: false });
+      return;
+    }
+    setCycleDay(saved.billing_cycle_day);
+    setCycleEnabled(saved.billing_cycle_enabled);
+    onCycleChange?.(saved.billing_cycle_day, saved.billing_cycle_enabled === true);
     notifyCycle("Ciclo actualizado");
   }
 
@@ -139,7 +150,7 @@ export function Config({ devMode, setDevMode, onNavigate, onReload, settings, on
             <MIcon name="plus" size={18} color={C.text} />
           </TouchableOpacity>
         </View>
-        {cycleMsg && <Text style={[s.muted, { color: C.positive, marginTop: 4 }]}>{cycleMsg}</Text>}
+        {cycleMsg && <Text style={[s.muted, { color: cycleMsg.ok ? C.positive : C.negative, marginTop: 4 }]}>{cycleMsg.text}</Text>}
       </Card>
 
       <Card style={{ marginTop: 12 }}>
