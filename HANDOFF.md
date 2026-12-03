@@ -1,6 +1,6 @@
 # HANDOFF — Contexto completo para continuar desarrollo
 
-> Última actualización: 2026-12-03 — **Config: el ciclo ya no dice "Ciclo actualizado" si el PUT falla** ✅ — mobile `150/150` (17 files) · `tsc --noEmit` 0 · backend sin cambios ni corrida (no tocado) · **en el árbol de trabajo, sin commit/push y sin verificación en device** (la tarea prohíbe red/base). Ver §4 (-46).
+> Última actualización: 2026-12-03 — **Config: el ciclo ya no dice "Ciclo actualizado" si el PUT falla (MG-133) + el modal "Agregar movimiento" muestra las 14 categorías con scroll (MG-134)** ✅ — backend `447/447` (45 files) · `tsc --noEmit` 0 · mobile `150/150` (17 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 2 merges atrás: Railway y el APK siguen con MG-132) — **sin verificación en device de ninguno de los dos (layout del modal y switch del ciclo)**. Ver §4 (-46 y -47).
 >
 > Anterior (2026-12-02) — **La cola de revisión ya cuenta los `pending_review` que cuenta la tarjeta (MG-130) + `/v1/rules` y `/v1/settings` responden 503 si la base falla (MG-129)** ✅ — backend `447/447` (45 files) · `tsc --noEmit` 0 · mobile `136/136` (15 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 5 commits atrás tras este commit de docs: Railway y el APK siguen con la versión anterior). Ver §4 (-45).
 >
@@ -185,6 +185,11 @@ Durante la sesión del 25/08 hubo **OTRA IA/sesión editando este mismo repo sim
 ---
 
 ## 4. Cambios de la última sesión (lo más reciente primero)
+
+-47. **El modal "Agregar movimiento" mostraba 8 de las 14 categorías** — 2026-12-03 — `mobile/src/components/ui/AddMoveModal.tsx`, `mobile/src/lib/categoryPicker.ts` (+`.test.ts`):
+    - **El defecto.** `AddMoveModal.tsx:76` hacía `cats.slice(0, 8)` con los chips en `flexWrap`. `GET /v1/categories` devuelve 14 filas en orden alfabético (medido hoy en prod con `curl`), así que el selector cortaba **Salud, Servicios, Suscripciones, Transferencias, Transporte y Vivienda**: al crear un gasto a mano no se podía asignar la categoría correcta.
+    - **El fix.** `pickerCats(cats)` (dedupe por `id` + orden `es-CL` estable) reemplaza el `slice` y los 14 chips van dentro de un `ScrollView` con `maxHeight: 180` y `contentContainerStyle` con el `flexWrap` anterior. No toca el POST, ni el tipo, ni el backend.
+    - **Verificación.** `cd mobile; npm test` → **17 files / 150 tests passed** (incluye `categoryPicker.test.ts`, +14 casos); `npx tsc --noEmit` → 0. **Falta la prueba en device**: el modal crece y el `ScrollView` debe cortar en 180 dp sin empujar los botones Cancelar/Guardar fuera de pantalla en 360 dp.
 
 -46. **Config: el ciclo decía "Ciclo actualizado" aunque el PUT fallara** — 2026-12-03 — `mobile/src/screens/Config.tsx`:
     - **El defecto.** `saveCycle` (`Config.tsx:41`) ignoraba el retorno de `saveSettings`, que devuelve `null` ante `!r.ok` o excepción (`lib/useShellData.ts:197-202`). Con la base caída el PUT ya responde **503** (MG-129), pero la pantalla aplicaba igual `cycleDay`/`cycleEnabled` con los valores pedidos, mostraba "Ciclo actualizado" en verde, llamaba `onCycleChange` y el switch quedaba prendido: al reabrir la app volvía al mes y el usuario creía haber perdido la configuración. Medido: 1 de 1 escrituras de settings ignoraba el `null`.
