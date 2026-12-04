@@ -264,9 +264,21 @@ export async function transactionRoutes(app: FastifyInstance) {
     if (!parsedId.success) return reply.status(400).send(parsedId.error.flatten());
     const id = parsedId.data;
     const userId = getUserId(req);
-    if (isMockMode) { mockStore.deleteTransaction(userId, id); return { ok: true }; }
-    const { error } = await supabase.from("transactions").delete().eq("id", id).eq("user_id", userId);
+    if (isMockMode) {
+      const deleted = mockStore.deleteTransaction(userId, id);
+      if (!deleted) return reply.status(404).send({ error: "transaction not found" });
+      return { ok: true, deleted: 1 };
+    }
+    // PostgREST devuelve 204 sin error aunque no borre ninguna fila (id inexistente
+    // o bloqueado por RLS). Con .select("id") se distingue "borrado" de "no tocó nada".
+    const { data, error } = await supabase
+      .from("transactions")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", userId)
+      .select("id");
     if (error) return reply.status(400).send({ error: error.message });
-    return { ok: true };
+    if (!data || data.length === 0) return reply.status(404).send({ error: "transaction not found" });
+    return { ok: true, deleted: data.length };
   });
 }
