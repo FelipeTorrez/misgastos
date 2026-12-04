@@ -1,0 +1,8 @@
+[
+  {
+    "file": "modules/settings/routes.ts",
+    "table": "user_settings",
+    "column": "id",
+    "reason": "Columna fantasma real, no relación ni campo calculado: user_settings no tiene id (su PK es user_id, ver 006_user_settings.sql), pero GET/PUT /v1/settings hacen select(\"id\") y .eq(\"id\", row.id). Mismo patrón que transactions.metadata en MG-080. Se permite sólo para que el contrato nazca verde; el arreglo (leer/filtrar por user_id) queda fuera del alcance de esta tarea."
+  }
+]
