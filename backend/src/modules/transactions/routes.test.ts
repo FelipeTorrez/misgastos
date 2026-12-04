@@ -12,7 +12,7 @@ const TX_DUP = "44444444-4444-4444-8444-444444444444";
 const TX_ORIG = "55555555-5555-4555-8555-555555555555";
 
 function makeTable(tables: any, tname: string) {
-  const state: any = { filters: [], limit: null, order: null, single: false, insert: null };
+  const state: any = { filters: [], limit: null, order: null, single: false, insert: null, del: false };
   const apply = () => {
     let rows = [...(tables[tname] ?? [])];
     for (const f of state.filters) {
@@ -36,6 +36,9 @@ function makeTable(tables: any, tname: string) {
     select: (_c: string) => b,
     update: (p: any) => { state.patch = p; return b; },
     insert: (p: any) => { state.insert = p; return b; },
+    // PostgREST real: DELETE + select devuelve solo las filas que borró. El stub
+    // las saca de la tabla y las devuelve para poder probar el 404 sin filas.
+    delete: () => { state.del = true; return b; },
     // supabase-js devuelve { error } en vez de lanzar (RLS/FK/red). Configurable
     // vía db.rulesUpsertError para probar que la ruta avisa del fallo.
     upsert: (p: any) => {
@@ -61,7 +64,17 @@ function makeTable(tables: any, tname: string) {
       }
       return { data: rows[0] ?? null, error: null };
     },
-    then: (cb: any) => cb(db.error ? { data: null, error: db.error } : { data: apply(), error: null }),
+    then: (cb: any) => {
+      if (db.error) return cb({ data: null, error: db.error });
+      if (state.del) {
+        const rows = tables[tname] ?? (tables[tname] = []);
+        const doomed = apply();
+        const ids = new Set(doomed.map((r: any) => r.id));
+        rows.splice(0, rows.length, ...rows.filter((r: any) => !ids.has(r.id)));
+        return cb({ data: doomed.map((r: any) => ({ id: r.id })), error: null });
+      }
+      return cb({ data: apply(), error: null });
+    },
   };
   return b;
 }
@@ -504,5 +517,31 @@ describe("POST /v1/transactions — gasto manual", () => {
     });
     expect(res.statusCode).toBe(201);
     expect(res.json().metadata?.matched_rule).toBeUndefined();
+  });
+});
+
+describe("DELETE /v1/transactions/:id — no confundir 'no borró nada' con éxito", () => {
+  async function buildApp() {
+    const app = Fastify();
+    await app.register(transactionRoutes);
+    return app;
+  }
+
+  it("id inexistente → 404 {error:'transaction not found'} (PostgREST devolvería 204 sin data)", async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: "DELETE", url: `/v1/transactions/${TX_MISSING}` });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: "transaction not found" });
+  });
+
+  it("fila existente → 200 {ok:true,deleted:1} y la fila desaparece", async () => {
+    db.transactions = [
+      { id: TX1, user_id: "u1", date: "2026-03-10", amount: 1000, type: "expense", merchant: "Lider", status: "confirmed" },
+    ];
+    const app = await buildApp();
+    const res = await app.inject({ method: "DELETE", url: `/v1/transactions/${TX1}` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true, deleted: 1 });
+    expect(db.transactions).toHaveLength(0);
   });
 });
