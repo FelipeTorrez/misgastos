@@ -70,8 +70,11 @@ export async function accountRoutes(app: FastifyInstance) {
 
   app.delete("/v1/accounts/:id", async (req: any, reply) => {
     const userId = getUserId(req);
-    const { error } = await supabase.from("accounts").delete().eq("id", req.params.id).eq("user_id", userId);
+    // .select("id") para distinguir "borrado" de "no tocó nada": PostgREST
+    // responde 204 sin error aunque el id sea de otro usuario o lo bloquee RLS.
+    const { data, error } = await supabase.from("accounts").delete().eq("id", req.params.id).eq("user_id", userId).select("id");
     if (error) return reply.status(400).send({ error: error.message });
-    return { ok: true };
+    if (!data || data.length === 0) return reply.status(404).send({ error: "account not found" });
+    return { ok: true, deleted: data.length };
   });
 }

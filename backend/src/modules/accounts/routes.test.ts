@@ -44,6 +44,18 @@ vi.mock("../../lib/supabase.js", () => {
         }),
       };
     },
+    delete: () => ({
+      eq: (f1: string, v1: any) => ({
+        eq: (f2: string, v2: any) => ({
+          select: async (_cols?: string) => {
+            const idx = accounts.findIndex((r: any) => r[f1] === v1 && r[f2] === v2);
+            if (idx < 0) return { data: [], error: null };
+            const [row] = accounts.splice(idx, 1);
+            return { data: [{ id: row.id }], error: null };
+          },
+        }),
+      }),
+    }),
   });
   return { supabase: { from: query }, getUserId: () => "u1", isMockMode: false };
 });
@@ -132,5 +144,41 @@ describe("PATCH /v1/accounts/:id — whitelist de campos", () => {
     });
     expect(res.statusCode).toBe(400);
     expect(updatePayloads).toHaveLength(0);
+  });
+});
+
+describe("DELETE /v1/accounts/:id — borrado real vs 404", () => {
+  let app: any;
+
+  beforeEach(async () => {
+    accounts.length = 0;
+    accounts.push({
+      id: ACCOUNT_ID,
+      user_id: "u1",
+      name: "Cuenta RUT",
+      type: "vista",
+      currency: "CLP",
+      include_in_balance: true,
+      credit_limit: null,
+    });
+    app = Fastify();
+    await app.register(accountRoutes);
+  });
+
+  it("id propio → 200 {ok:true, deleted:1} y desaparece", async () => {
+    const res = await app.inject({ method: "DELETE", url: `/v1/accounts/${ACCOUNT_ID}` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true, deleted: 1 });
+    expect(accounts).toHaveLength(0);
+  });
+
+  it("uuid válido inexistente → 404, no 200 {ok:true}", async () => {
+    const res = await app.inject({
+      method: "DELETE",
+      url: "/v1/accounts/99999999-9999-4999-8999-999999999999",
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: "account not found" });
+    expect(accounts).toHaveLength(1);
   });
 });

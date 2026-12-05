@@ -48,7 +48,7 @@ function makeTable(tables: any, tname: string) {
           const i = arr.indexOf(r);
           if (i >= 0) arr.splice(i, 1);
         }
-        return cb({ data: null, error: null });
+        return cb({ data: rows.map((r: any) => ({ id: r.id })), error: null });
       }
       return cb({ data: apply(), error: null });
     },
@@ -422,9 +422,21 @@ describe("GET /v1/budgets from/to — merge ciclo + mensuales", () => {
     expect(before.json()).toHaveLength(1);
     const del = await app.inject({ method: "DELETE", url: `/v1/budgets/${budgetId}` });
     expect(del.statusCode).toBe(200);
-    expect(del.json()).toEqual({ ok: true });
+    expect(del.json()).toEqual({ ok: true, deleted: 1 });
     const after = await app.inject({ method: "GET", url: "/v1/budgets?from=2026-10-20&to=2026-11-19" });
     expect(after.json()).toHaveLength(0);
+  });
+
+  it("(g2) DELETE con uuid válido inexistente → 404, no 200 {ok:true}", async () => {
+    db.budgets = [
+      { id: "66666666-6666-4666-8666-666666666666", user_id: "u1", category_id: "cat-A", amount: 70000, month: "2026-10-20", period: "cycle" },
+    ];
+    const app = Fastify();
+    await app.register(budgetRoutes);
+    const res = await app.inject({ method: "DELETE", url: "/v1/budgets/99999999-9999-4999-8999-999999999999" });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: "budget not found" });
+    expect(db.budgets).toHaveLength(1);
   });
 
   it("(h) DELETE /v1/budgets/:id con id malformado → 400 (no 503)", async () => {
