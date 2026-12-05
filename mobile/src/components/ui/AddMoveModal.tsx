@@ -4,6 +4,7 @@ import { API_URL } from "../../lib/supabase";
 import { C, R } from "../../theme/tokens";
 import { Category } from "../../lib/categories";
 import { pickerCats } from "../../lib/categoryPicker";
+import { parseManualDate } from "../../lib/manualDate";
 
 /** Modal global para agregar Gasto/Ingreso. Disparado por el FAB expandible. */
 export function AddMoveModal({ visible, onClose, cats, onAdded, initialType = "expense" }: {
@@ -16,6 +17,7 @@ export function AddMoveModal({ visible, onClose, cats, onAdded, initialType = "e
   const [type, setType] = useState<"expense" | "income">(initialType);
   const [merchant, setMerchant] = useState("");
   const [amount, setAmount] = useState("");
+  const [dateInput, setDateInput] = useState("");
   const [cat, setCat] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -24,6 +26,7 @@ export function AddMoveModal({ visible, onClose, cats, onAdded, initialType = "e
       setType(initialType);
       setMerchant("");
       setAmount("");
+      setDateInput("");
       setCat(null);
       setToast(null);
     }
@@ -37,17 +40,19 @@ export function AddMoveModal({ visible, onClose, cats, onAdded, initialType = "e
     try {
       const now = new Date();
       const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      const ymd = dateInput.trim() ? parseManualDate(dateInput, now) : localDate;
+      if (!ymd) { notify("Fecha inválida"); return; }
       const res = await fetch(`${API_URL}/v1/transactions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ merchant: merchant.trim(), amount: amt, type, category_id: cat, date: `${localDate}T12:00:00Z` }),
+        body: JSON.stringify({ merchant: merchant.trim(), amount: amt, type, category_id: cat, date: `${ymd}T12:00:00Z` }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         notify(`Error ${res.status}: ${JSON.stringify(err).slice(0, 120)}`);
         return;
       }
-      setMerchant(""); setAmount(""); setCat(null); setType("expense");
+      setMerchant(""); setAmount(""); setDateInput(""); setCat(null); setType("expense");
       onAdded?.();
       onClose();
     } catch (e: any) {
@@ -72,6 +77,7 @@ export function AddMoveModal({ visible, onClose, cats, onAdded, initialType = "e
           </View>
           <TextInput style={s.input} placeholder="Comercio (ej: Lider)" placeholderTextColor={C.faint} value={merchant} onChangeText={setMerchant} />
           <TextInput style={s.input} placeholder="Monto CLP (ej: 15990)" placeholderTextColor={C.faint} keyboardType="numeric" value={amount} onChangeText={setAmount} />
+          <TextInput style={s.input} placeholder="Fecha (dd-mm, vacío = hoy)" placeholderTextColor={C.faint} autoCapitalize="none" maxLength={10} value={dateInput} onChangeText={setDateInput} />
           <Text style={s.muted}>Categoría (opcional)</Text>
           <ScrollView style={s.chipScroll} contentContainerStyle={s.chipRow} nestedScrollEnabled>
             {pickerCats(cats).map(c => (
