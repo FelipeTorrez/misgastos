@@ -104,6 +104,22 @@ export function normalizeMerchant(input: string | null | undefined): string {
   return s;
 }
 
+/**
+ * Placeholders que la app usa cuando el gasto no trae comercio. Una regla con
+ * estos valores es inerte hoy, pero si `findRule` llega a recibirlos mandaría
+ * TODAS las compras sin comercio a una sola categoría (pasó en prod con
+ * "desconocido" → Restaurantes y Cafe). Lista corta a propósito: agregar más
+ * términos arriesga bloquear comercios reales.
+ */
+const PLACEHOLDER_MERCHANTS = ["desconocido"];
+
+/** true si el merchant (crudo o ya normalizado) es un placeholder genérico. */
+export function isPlaceholderMerchant(merchant: string | null | undefined): boolean {
+  const norm = normalizeMerchant(merchant);
+  if (!norm) return true;
+  return PLACEHOLDER_MERCHANTS.includes(norm);
+}
+
 type RuleLike = { merchant_normalized: string };
 
 /**

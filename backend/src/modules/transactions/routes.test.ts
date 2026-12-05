@@ -412,6 +412,25 @@ describe("PATCH /v1/transactions/:id — whitelist zod", () => {
     expect(db.transactions[0].category_id).toBe("00000000-0000-0000-0000-000000000001");
     expect(db.rules).toHaveLength(0);
   });
+
+  it("merchant placeholder ('Desconocido') → 200, rule_saved=false y no crea regla", async () => {
+    db.transactions = [
+      { id: TX1, user_id: "u1", date: "2026-03-10", amount: 1000, type: "expense", merchant: "Desconocido", status: "pending_review" },
+    ];
+    const app = await buildApp();
+    const res = await app.inject({
+      method: "PATCH",
+      url: `/v1/transactions/${TX1}`,
+      payload: { category_id: "00000000-0000-0000-0000-000000000001", update_rule: true },
+    });
+    expect(res.statusCode).toBe(200);
+    const j = res.json();
+    expect(j.rule_saved).toBe(false);
+    expect(j.rule_error).toBe("placeholder");
+    // La tx se corrige igual; lo único que no se aprende es la regla.
+    expect(j.category_id).toBe("00000000-0000-0000-0000-000000000001");
+    expect(db.rules).toHaveLength(0);
+  });
 });
 
 describe("POST /v1/transactions — gasto manual", () => {

@@ -3,12 +3,15 @@ import { z } from "zod";
 import { isMockMode } from "../../lib/supabase.js";
 import { supabase, getUserId } from "../../lib/supabase.js";
 import { mockStore } from "../../lib/mockStore.js";
-import { normalizeMerchant } from "../../lib/merchantNorm.js";
+import { normalizeMerchant, isPlaceholderMerchant } from "../../lib/merchantNorm.js";
 import { UuidParam } from "../../lib/queryDates.js";
 import { replyDbError } from "../../lib/http.js";
 
 const CreateRule = z.object({
-  merchant_normalized: z.string().min(1).max(100).transform(v => normalizeMerchant(v)),
+  merchant_normalized: z.string().min(1).max(100).transform(v => normalizeMerchant(v))
+    // Un placeholder ("Desconocido") como regla capturaría todas las compras
+    // sin comercio: la app lo manda al elegir "solo preferencia".
+    .refine(v => !isPlaceholderMerchant(v), { message: "comercio generico" }),
   preferred_category_id: z.string().uuid(),
   preferred_merchant_alias: z.string().max(100).optional(),
 });
