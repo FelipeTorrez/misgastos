@@ -68,11 +68,15 @@ export async function ruleRoutes(app: FastifyInstance) {
     const id = parsedId.data;
     const userId = getUserId(req);
     if (isMockMode) {
-      mockStore.deleteRule(userId, id);
-      return { ok: true };
+      const deleted = mockStore.deleteRule(userId, id);
+      if (!deleted) return reply.status(404).send({ error: "rule not found" });
+      return { ok: true, deleted: 1 };
     }
-    const { error } = await supabase.from("rules").delete().eq("id", id).eq("user_id", userId);
+    // .select("id") para distinguir "borrado" de "no tocó nada": PostgREST
+    // responde 204 sin error aunque el id sea de otro usuario o lo bloquee RLS.
+    const { data, error } = await supabase.from("rules").delete().eq("id", id).eq("user_id", userId).select("id");
     if (error) return reply.status(400).send({ error: error.message });
-    return { ok: true };
+    if (!data || data.length === 0) return reply.status(404).send({ error: "rule not found" });
+    return { ok: true, deleted: data.length };
   });
 }

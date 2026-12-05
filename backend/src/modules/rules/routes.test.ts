@@ -57,11 +57,14 @@ vi.mock("../../lib/supabase.js", () => {
       }),
       delete: () => ({
         eq: (f1: string, v1: any) => ({
-          eq: (f2: string, v2: any) => {
-            const idx = mockRules.findIndex((r: any) => r[f1] === v1 && r[f2] === v2);
-            if (idx >= 0) mockRules.splice(idx, 1);
-            return { error: null };
-          }
+          eq: (f2: string, v2: any) => ({
+            select: async (_cols?: string) => {
+              const idx = mockRules.findIndex((r: any) => r[f1] === v1 && r[f2] === v2);
+              if (idx < 0) return { data: [], error: null };
+              const [row] = mockRules.splice(idx, 1);
+              return { data: [{ id: row.id }], error: null };
+            }
+          })
         })
       })
     };
@@ -129,10 +132,21 @@ describe("Phase 8 — Rules CRUD API", () => {
 
     const del = await app.inject({ method: "DELETE", url: `/v1/rules/${ruleId}` });
     expect(del.statusCode).toBe(200);
-    expect(del.json().ok).toBe(true);
+    expect(del.json()).toEqual({ ok: true, deleted: 1 });
 
     const list = await app.inject({ method: "GET", url: "/v1/rules" });
     expect(list.json().length).toBe(0);
+  });
+
+  it("DELETE /v1/rules/:id con uuid válido inexistente → 404, no 200 {ok:true}", async () => {
+    await app.inject({ method: "POST", url: "/v1/rules", payload: { merchant_normalized: "spotify", preferred_category_id: CAT_A } });
+
+    const del = await app.inject({ method: "DELETE", url: "/v1/rules/99999999-9999-4999-8999-999999999999" });
+    expect(del.statusCode).toBe(404);
+    expect(del.json()).toEqual({ error: "rule not found" });
+
+    const list = await app.inject({ method: "GET", url: "/v1/rules" });
+    expect(list.json().length).toBe(1);
   });
 
   it("PATCH/DELETE /v1/rules/:id con id malformado → 400", async () => {
