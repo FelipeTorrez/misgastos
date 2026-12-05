@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeMerchant, findBestRuleMatch } from "./merchantNorm.js";
+import { normalizeMerchant, findBestRuleMatch, isPlaceholderMerchant } from "./merchantNorm.js";
 
 describe("normalizeMerchant", () => {
   it("caso prod: relleno + ciudad + país → base", () => {
@@ -22,6 +22,21 @@ describe("normalizeMerchant", () => {
   it("nulo/vacío → vacío", () => {
     expect(normalizeMerchant(null)).toBe("");
     expect(normalizeMerchant("   ")).toBe("");
+  });
+});
+
+describe("isPlaceholderMerchant", () => {
+  it("placeholder de la app → true (con cualquier capitalización/espacios)", () => {
+    expect(isPlaceholderMerchant("Desconocido")).toBe(true);
+    expect(isPlaceholderMerchant("DESCONOCIDO ")).toBe(true);
+  });
+  it("vacío/nulo → true (no hay comercio)", () => {
+    expect(isPlaceholderMerchant("")).toBe(true);
+    expect(isPlaceholderMerchant(null)).toBe(true);
+  });
+  it("comercio real → false", () => {
+    expect(isPlaceholderMerchant("Jumbo")).toBe(false);
+    expect(isPlaceholderMerchant("desconocido sa")).toBe(false);
   });
 });
 

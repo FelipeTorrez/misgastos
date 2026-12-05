@@ -171,4 +171,12 @@ describe("Phase 8 — Rules CRUD API", () => {
     expect(res.statusCode).toBe(201);
     expect(res.json().merchant_normalized).toBe("spotify");
   });
+
+  it("POST /v1/rules con placeholder 'Desconocido' → 400 y no crea regla", async () => {
+    const res = await app.inject({ method: "POST", url: "/v1/rules", payload: { merchant_normalized: "Desconocido", preferred_category_id: CAT_A } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().fieldErrors.merchant_normalized).toContain("comercio generico");
+    const list = await app.inject({ method: "GET", url: "/v1/rules" });
+    expect(list.json().length).toBe(0);
+  });
 });

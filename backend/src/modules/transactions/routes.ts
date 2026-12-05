@@ -2,7 +2,7 @@ import { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { supabase, getUserId, isMockMode } from "../../lib/supabase.js";
 import { mockStore } from "../../lib/mockStore.js";
-import { normalizeMerchant, findBestRuleMatch } from "../../lib/merchantNorm.js";
+import { normalizeMerchant, findBestRuleMatch, isPlaceholderMerchant } from "../../lib/merchantNorm.js";
 import { del as classifyCacheDel, scopedKey } from "../../lib/classifyCache.js";
 import { monthBounds } from "../../lib/dateRange.js";
 import { TransactionsQuery, DateTimeQuery, UuidParam } from "../../lib/queryDates.js";
@@ -195,22 +195,31 @@ export async function transactionRoutes(app: FastifyInstance) {
       }
       // Learn rule on category correction (solo si update_rule !== false)
       let ruleSaved: boolean | undefined;
+      let ruleError: string | undefined;
       if (updateRule && parsed.data.category_id && tx.merchant) {
         const norm = normalizeMerchant(tx.merchant);
-        const existing = mockStore.findRule(userId, norm);
-        if (existing) {
-          mockStore.updateRule(userId, existing.id, { preferred_category_id: parsed.data.category_id });
-          mockStore.incrementRuleHits(existing.id);
+        if (isPlaceholderMerchant(norm)) {
+          // Sin comercio real: una regla "desconocido" capturaría todas las
+          // compras sin comercio. La transacción igual queda corregida.
+          ruleSaved = false;
+          ruleError = "placeholder";
         } else {
-          mockStore.upsertRule(userId, { merchant_normalized: norm, preferred_category_id: parsed.data.category_id });
+          const existing = mockStore.findRule(userId, norm);
+          if (existing) {
+            mockStore.updateRule(userId, existing.id, { preferred_category_id: parsed.data.category_id });
+            mockStore.incrementRuleHits(existing.id);
+          } else {
+            mockStore.upsertRule(userId, { merchant_normalized: norm, preferred_category_id: parsed.data.category_id });
+          }
+          ruleSaved = true;
         }
-        ruleSaved = true;
       }
       return {
         ...tx,
         review_reason: (tx as any)?.metadata?.review_reason ?? null,
         mocked: true,
         ...(ruleSaved === undefined ? {} : { rule_saved: ruleSaved }),
+        ...(ruleError ? { rule_error: ruleError } : {}),
       };
     }
     if (clearsReviewReason) {
@@ -242,13 +251,20 @@ export async function transactionRoutes(app: FastifyInstance) {
     let ruleError: string | undefined;
     if (updateRule && parsed.data.category_id && data.merchant) {
       const norm = normalizeMerchant(data.merchant);
-      const { error: upsertError } = await supabase.from("rules").upsert({ user_id: userId, merchant_normalized: norm, preferred_category_id: parsed.data.category_id }, { onConflict: "user_id,merchant_normalized" });
-      if (upsertError) {
+      if (isPlaceholderMerchant(norm)) {
+        // Sin comercio real: una regla "desconocido" capturaría todas las
+        // compras sin comercio (riesgo medido en prod). La tx ya quedó guardada.
         ruleSaved = false;
-        ruleError = upsertError.message;
-        req.log?.warn?.({ err: upsertError, userId, transactionId: id, merchant: norm }, "no se pudo guardar regla del comercio");
+        ruleError = "placeholder";
       } else {
-        ruleSaved = true;
+        const { error: upsertError } = await supabase.from("rules").upsert({ user_id: userId, merchant_normalized: norm, preferred_category_id: parsed.data.category_id }, { onConflict: "user_id,merchant_normalized" });
+        if (upsertError) {
+          ruleSaved = false;
+          ruleError = upsertError.message;
+          req.log?.warn?.({ err: upsertError, userId, transactionId: id, merchant: norm }, "no se pudo guardar regla del comercio");
+        } else {
+          ruleSaved = true;
+        }
       }
     }
     return {
