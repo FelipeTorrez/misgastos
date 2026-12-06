@@ -24,6 +24,14 @@ describe("reviewReasonLabel", () => {
     expect(reviewReasonLabel("ai_fallback:otro")).toBe("La IA no respondió, clasifícalo tú");
   });
 
+  it("ai_error → explica que la IA falló y hay que clasificar a mano", () => {
+    expect(reviewReasonLabel("ai_error")).toBe("La IA no pudo leer el correo — clasifícalo tú");
+  });
+
+  it("código desconocido → texto genérico accionable", () => {
+    expect(reviewReasonLabel("codigo_inventado")).toBe("Este movimiento necesita tu revisión");
+  });
+
   it("null y vacío → null (no se muestra nada)", () => {
     expect(reviewReasonLabel(null)).toBe(null);
     expect(reviewReasonLabel(undefined)).toBe(null);
