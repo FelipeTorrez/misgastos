@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { View, Text, Modal, TextInput, TouchableOpacity, StyleSheet, ScrollView } from "react-native";
 import { API_URL } from "../../lib/supabase";
 import { C, R } from "../../theme/tokens";
@@ -20,6 +20,8 @@ export function AddMoveModal({ visible, onClose, cats, onAdded, initialType = "e
   const [dateInput, setDateInput] = useState("");
   const [cat, setCat] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     if (visible) {
@@ -29,19 +31,29 @@ export function AddMoveModal({ visible, onClose, cats, onAdded, initialType = "e
       setDateInput("");
       setCat(null);
       setToast(null);
+      savingRef.current = false;
+      setSaving(false);
     }
   }, [visible, initialType]);
 
   const notify = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2800); };
 
+  function close() {
+    if (savingRef.current) return;
+    onClose();
+  }
+
   async function save() {
+    if (savingRef.current) return;
     const amt = parseInt(amount.replace(/\D/g, ""), 10);
     if (!merchant.trim() || !amt) { notify("Completa comercio y monto"); return; }
+    const now = new Date();
+    const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const ymd = dateInput.trim() ? parseManualDate(dateInput, now) : localDate;
+    if (!ymd) { notify("Fecha inválida"); return; }
+    savingRef.current = true;
+    setSaving(true);
     try {
-      const now = new Date();
-      const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-      const ymd = dateInput.trim() ? parseManualDate(dateInput, now) : localDate;
-      if (!ymd) { notify("Fecha inválida"); return; }
       const res = await fetch(`${API_URL}/v1/transactions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -55,13 +67,17 @@ export function AddMoveModal({ visible, onClose, cats, onAdded, initialType = "e
       setMerchant(""); setAmount(""); setDateInput(""); setCat(null); setType("expense");
       onAdded?.();
       onClose();
+      return;
     } catch (e: any) {
       notify(`Error de red: ${e?.message ?? e}`);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   }
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
       <View style={s.overlay}>
         {toast && (
           <View style={s.toast}><Text style={s.toastText}>{toast}</Text></View>
@@ -87,8 +103,8 @@ export function AddMoveModal({ visible, onClose, cats, onAdded, initialType = "e
             ))}
           </ScrollView>
           <View style={s.btnRow}>
-            <TouchableOpacity style={[s.btn, { flex: 1, backgroundColor: C.surfaceAlt }]} onPress={onClose}><Text style={s.btnText}>Cancelar</Text></TouchableOpacity>
-            <TouchableOpacity style={[s.btn, { flex: 1, backgroundColor: C.primary }]} onPress={save}><Text style={[s.btnText, { color: "#04121F" }]}>Guardar</Text></TouchableOpacity>
+            <TouchableOpacity style={[s.btn, { flex: 1, backgroundColor: C.surfaceAlt }, saving && { opacity: 0.5 }]} onPress={close} disabled={saving}><Text style={s.btnText}>Cancelar</Text></TouchableOpacity>
+            <TouchableOpacity style={[s.btn, { flex: 1, backgroundColor: C.primary }, saving && { opacity: 0.5 }]} onPress={save} disabled={saving}><Text style={[s.btnText, { color: "#04121F" }]}>{saving ? "Guardando…" : "Guardar"}</Text></TouchableOpacity>
           </View>
         </View>
       </View>
