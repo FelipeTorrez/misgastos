@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { isDuplicate } from "../src/modules/ingestion/dedup.js";
 
 const store: any = { raw_events: [], transactions: [], categories: [{ slug: "alimentacion" }], rules: [] };
 let txStore: any[] = [];
@@ -82,5 +83,53 @@ describe("Phase 5 — Deduplicación integración", ()=>{
     // Como estamos en mock, el segundo con mismo external_id debería detectarse arriba
     // Pero nuestro mock de raw_events no persiste external_id, así que simulamos que no hay colisión
     // El dedup por contenido sí debe funcionar si es mismo monto/fecha/comercio
+  });
+});
+
+describe("Phase 5 — sin hora en el texto: ventana por llegada (caso Red Movilidad)", ()=>{
+  // Prod 2026-12-07: 497 de 500 notificaciones no traen hora, así que
+  // candidate.time=null y la dedup aceptaba el match por merchant SIN ventana.
+  // Fusionó dos viajes distintos de $700 (Red Movilidad 2026-11-17 00:37 y
+  // 2026-11-17 21:13, 20,6 h aparte). Fechas fijas: no se usa la función bajo
+  // prueba para construir los literales esperados.
+  // En prod, sin hora en el texto `date` queda en el fallback T12:00:00Z: la
+  // hora de pared del texto no aporta nada, la puerta real es created_at.
+  const row = (over: Record<string, any> = {}) => ({
+    id: "rm-1", amount: 700, date: "2026-11-17T12:00:00Z", merchant: "Red Movilidad",
+    type: "expense", status: "confirmed", created_at: "2026-11-17T00:37:05Z", ...over,
+  });
+  const sinHora = { amount: 700, date: "2026-11-17", time: null, merchant: "Red Movilidad", type: "expense" };
+
+  it("(a) llegada 20,6 h después del created_at → NO duplicado (dos viajes)", ()=>{
+    const cand = { ...sinHora, receivedAt: "2026-11-17T21:13:00Z" };
+    expect(isDuplicate(cand as any, [row()] as any)).toBeNull();
+  });
+
+  it("(b) llegada 38 s después → duplicado (Wallet + banco de la misma compra)", ()=>{
+    const cand = { ...sinHora, date: "2026-11-22", receivedAt: "2026-11-22T23:27:02Z" };
+    const existing = [row({ date: "2026-11-22T12:00:00Z", created_at: "2026-11-22T23:26:24Z" })];
+    expect(isDuplicate(cand as any, existing as any)?.id).toBe("rm-1");
+  });
+
+  it("(c) llegada 20 min después → duplicado", ()=>{
+    const cand = { ...sinHora, date: "2026-11-22", receivedAt: "2026-11-22T23:27:00Z" };
+    const existing = [row({ date: "2026-11-22T12:00:00Z", created_at: "2026-11-22T23:07:00Z" })];
+    expect(isDuplicate(cand as any, existing as any)?.id).toBe("rm-1");
+  });
+
+  it("(d) llegada 90 min después → NO duplicado (fuera de la ventana de 60 min)", ()=>{
+    const cand = { ...sinHora, date: "2026-11-22", receivedAt: "2026-11-22T23:27:00Z" };
+    const existing = [row({ date: "2026-11-22T12:00:00Z", created_at: "2026-11-22T21:57:00Z" })];
+    expect(isDuplicate(cand as any, existing as any)).toBeNull();
+  });
+
+  it("(e) sin created_at (fila histórica) → comportamiento actual", ()=>{
+    const cand = { ...sinHora, receivedAt: "2026-11-17T21:13:00Z" };
+    expect(isDuplicate(cand as any, [row({ created_at: undefined })] as any)?.id).toBe("rm-1");
+  });
+
+  it("(e) sin created_at tampoco resucita una fila ya marcada duplicate", ()=>{
+    const cand = { ...sinHora, receivedAt: "2026-11-17T21:13:00Z" };
+    expect(isDuplicate(cand as any, [row({ created_at: undefined, status: "duplicate" })] as any)).toBeNull();
   });
 });

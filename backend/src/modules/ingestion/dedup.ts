@@ -11,6 +11,12 @@
  * guardado (= hora de pared), SIN convertir a zona local vía Intl/APP_TZ.
  * Si algún día se migra a UTC real hay que migrar datos y todos los
  * escritores juntos (ingesta + mobile), no solo este archivo.
+ *
+ * Excepción: la mayoría de las notificaciones NO traen hora en el texto. En ese
+ * caso la ventana se calcula con timestamps reales (`receivedAt` del raw_event
+ * vs `created_at` de la fila), que sí son instantes UTC. Si falta `created_at`
+ * (fila histórica) se conserva el comportamiento anterior para no resucitar
+ * duplicados ya marcados.
  */
 
 import { createHash } from "node:crypto";
@@ -25,6 +31,8 @@ export type Candidate = {
   category_id?: string | null;
   source?: string | null;
   confidence?: number | null;
+  /** ISO real de llegada del raw_event; puerta de tiempo cuando no hay hora en el texto. */
+  receivedAt?: string | null;
 };
 
 export type Existing = {
@@ -39,6 +47,8 @@ export type Existing = {
   source?: string | null;
   confidence?: number | null;
   metadata?: any;
+  /** timestamptz real de creación de la fila (no la hora de pared de `date`). */
+  created_at?: string | null;
 };
 
 function normalizeMerchant(m: string | null): string {
@@ -152,6 +162,31 @@ function timeDiffSeconds(aTime: string | null | undefined, bDateIso: string): nu
   return Math.abs(ah * 3600 + am * 60 - (bh * 3600 + bm * 60 + bs));
 }
 
+/** Instante real (timestamptz). Acepta "YYYY-MM-DD HH:MM:SS+00" de Postgres. */
+function instantMs(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const t = Date.parse(String(value).trim().replace(/^(\d{4}-\d{2}-\d{2}) /, "$1T"));
+  return Number.isNaN(t) ? null : t;
+}
+
+/**
+ * Puerta de tiempo cuando el texto NO trae hora (497 de 500 notificaciones
+ * reales): llegada del candidato (`receivedAt`, fallback: ahora) contra el
+ * `created_at` de la fila existente, con la misma ventana de 60 min.
+ *
+ * Ambos son timestamptz reales, así que se comparan como instantes; NO aplica
+ * la convención de hora de pared del header (esa es para `date`/`time`).
+ * Devuelve null si falta `created_at` (fila histórica): el llamador mantiene el
+ * comportamiento anterior (aceptar el match por merchant). Las filas ya
+ * marcadas 'duplicate' se saltan antes, así que esto no resucita nada.
+ */
+function arrivalDiffMinutes(candidate: Candidate, existing: Existing): number | null {
+  const createdMs = instantMs(existing.created_at);
+  if (createdMs === null) return null;
+  const receivedMs = instantMs(candidate.receivedAt) ?? Date.now();
+  return Math.abs(receivedMs - createdMs) / 60000;
+}
+
 export function isDuplicate(candidate: Candidate, existing: Existing[], opts?: { windowMinutes?: number }): Existing | null {
   const windowMinutes = opts?.windowMinutes ?? 60;
 
@@ -160,9 +195,14 @@ export function isDuplicate(candidate: Candidate, existing: Existing[], opts?: {
     if (e.amount !== candidate.amount) continue;
     if (e.type !== candidate.type) continue;
     if (!sameDay(candidate.date, e.date)) continue;
-    // si tenemos hora, diferencia en minutos (T1/T2) y en segundos (T3)
+    // Puerta de tiempo (T1/T2). Con hora en el texto: diferencia de hora de
+    // pared contra `date`. Sin hora: llegada contra `created_at`, misma ventana.
+    // Antes `diff === null` aceptaba el match sin ventana y fusionaba dos viajes
+    // distintos del mismo día (Red Movilidad $700, 20,6 h aparte).
     const diff =
-      candidate.time && candidate.date ? timeDiffMinutes(candidate.time, e.date) : null;
+      candidate.time && candidate.date
+        ? timeDiffMinutes(candidate.time, e.date)
+        : arrivalDiffMinutes(candidate, e);
     const candNorm = normalizeMerchant(candidate.merchant);
     const eNorm = normalizeMerchant(e.merchant);
     const hasMerchant = candNorm.length > 0 && eNorm.length > 0;

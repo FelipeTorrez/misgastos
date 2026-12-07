@@ -362,12 +362,15 @@ async function ingestFromRaw(userId: string, rawEvent: any) {
       const candidate = {
         amount: p.amount, date: effectiveDate, time: p.time, merchant: finalMerchant, type,
         category_id: finalCategoryId, source: classificationSource, confidence: aiConfidence,
+        // Sin hora en el texto (497/500 notificaciones) la dedup usa la llegada
+        // real del evento contra created_at de la fila existente.
+        receivedAt: rawEvent.received_at ?? null,
       };
       let recentTxs: any[];
       if (isMockMode) {
         recentTxs = mockStore.listTransactions(userId);
       } else {
-        const { data: recent, error } = await supabase.from("transactions").select("id, amount, date, merchant, type, status, category_id, confidence, source, metadata").eq("user_id", userId).order("date", { ascending: false }).limit(50);
+        const { data: recent, error } = await supabase.from("transactions").select("id, amount, date, merchant, type, status, category_id, confidence, source, metadata, created_at").eq("user_id", userId).order("date", { ascending: false }).limit(50);
         if (error) return { status: 500, body: { error: `dedup query: ${error.message}` } };
         recentTxs = (recent as any[]) ?? [];
       }
