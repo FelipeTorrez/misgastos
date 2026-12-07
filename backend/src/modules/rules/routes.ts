@@ -60,9 +60,13 @@ export async function ruleRoutes(app: FastifyInstance) {
       if (!rule) return reply.status(404).send({ error: "rule not found" });
       return { ...rule, mocked: true };
     }
-    const { data, error } = await supabase.from("rules").update({ ...parsed.data, updated_at: new Date().toISOString() }).eq("id", id).eq("user_id", userId).select().single();
-    if (error) return reply.status(400).send({ error: error.message });
-    return data;
+    // .select() sin .single(): 0 filas actualizadas (regla borrada en otro
+    // dispositivo / RLS) debe ser 404, no el 400 con PGRST116 de PostgREST.
+    const { data, error } = await supabase.from("rules").update({ ...parsed.data, updated_at: new Date().toISOString() }).eq("id", id).eq("user_id", userId).select();
+    if (error) return replyDbError(reply, error);
+    const rule = ((data ?? []) as any[])[0];
+    if (!rule) return reply.status(404).send({ error: "rule not found" });
+    return rule;
   });
 
   app.delete("/v1/rules/:id", async (req: any, reply) => {

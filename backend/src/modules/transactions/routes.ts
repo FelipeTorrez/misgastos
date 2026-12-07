@@ -233,13 +233,18 @@ export async function transactionRoutes(app: FastifyInstance) {
       const current = ((currentRows ?? []) as any[])[0];
       if (current) patchData.metadata = { ...(current.metadata ?? {}), review_reason: null };
     }
-    const { data, error } = await supabase.from("transactions").update({ ...patchData, updated_at: new Date().toISOString() }).eq("id", id).eq("user_id", userId).select().single();
-    if (error) return reply.status(400).send({ error: error.message });
+    // .select() sin .single(): con 0 filas PostgREST responde PGRST116 (406) y el
+    // handler lo mostraba como 400 con el texto crudo de la base. Con el array se
+    // distingue "no actualizó" (404) de un error real (replyDbError).
+    const { data, error } = await supabase.from("transactions").update({ ...patchData, updated_at: new Date().toISOString() }).eq("id", id).eq("user_id", userId).select();
+    if (error) return replyDbError(reply, error);
+    const updated = ((data ?? []) as any[])[0];
+    if (!updated) return reply.status(404).send({ error: "transaction not found" });
     // Al corregir categoría, invalidar el cache de este comercio (ver rama mock):
     // clave canónica y clave del parser.
-    if (parsed.data.category_id && (data as any)?.merchant) {
-      classifyCacheDel(scopedKey(userId, (data as any).merchant));
-      const parserMerchant = (data as any)?.metadata?.parser_merchant;
+    if (parsed.data.category_id && updated.merchant) {
+      classifyCacheDel(scopedKey(userId, updated.merchant));
+      const parserMerchant = updated?.metadata?.parser_merchant;
       if (typeof parserMerchant === "string" && parserMerchant) {
         classifyCacheDel(scopedKey(userId, parserMerchant));
       }
@@ -249,8 +254,8 @@ export async function transactionRoutes(app: FastifyInstance) {
     // regla no se guardó: si no, la próxima ingesta vuelve a clasificar con IA.
     let ruleSaved: boolean | undefined;
     let ruleError: string | undefined;
-    if (updateRule && parsed.data.category_id && data.merchant) {
-      const norm = normalizeMerchant(data.merchant);
+    if (updateRule && parsed.data.category_id && updated.merchant) {
+      const norm = normalizeMerchant(updated.merchant);
       if (isPlaceholderMerchant(norm)) {
         // Sin comercio real: una regla "desconocido" capturaría todas las
         // compras sin comercio (riesgo medido en prod). La tx ya quedó guardada.
@@ -268,8 +273,8 @@ export async function transactionRoutes(app: FastifyInstance) {
       }
     }
     return {
-      ...(data as any),
-      review_reason: (data as any)?.metadata?.review_reason ?? null,
+      ...updated,
+      review_reason: updated?.metadata?.review_reason ?? null,
       ...(ruleSaved === undefined ? {} : { rule_saved: ruleSaved }),
       ...(ruleError ? { rule_error: ruleError } : {}),
     };

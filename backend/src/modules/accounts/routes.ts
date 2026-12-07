@@ -2,6 +2,7 @@ import { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { supabase, getUserId } from "../../lib/supabase.js";
 import { UuidParam } from "../../lib/queryDates.js";
+import { replyDbError } from "../../lib/http.js";
 
 const CreateAccount = z.object({
   name: z.string().min(1).max(50),
@@ -58,14 +59,20 @@ export async function accountRoutes(app: FastifyInstance) {
       if (value !== undefined) patch[key] = value;
     }
     // PATCH {} = no-op: se devuelve la cuenta tal cual (evita un UPDATE sin SET).
+    // Se lee con limit(1) en vez de .single(): una cuenta inexistente es 404, no
+    // el 400 con el texto crudo de PostgREST (PGRST116).
     if (Object.keys(patch).length === 0) {
-      const { data, error } = await supabase.from("accounts").select("*").eq("id", parsedId.data).eq("user_id", userId).single();
-      if (error) return reply.status(400).send({ error: error.message });
-      return data;
+      const { data, error } = await supabase.from("accounts").select("*").eq("id", parsedId.data).eq("user_id", userId).limit(1);
+      if (error) return replyDbError(reply, error);
+      const account = ((data ?? []) as any[])[0];
+      if (!account) return reply.status(404).send({ error: "account not found" });
+      return account;
     }
-    const { data, error } = await supabase.from("accounts").update(patch).eq("id", parsedId.data).eq("user_id", userId).select().single();
-    if (error) return reply.status(400).send({ error: error.message });
-    return data;
+    const { data, error } = await supabase.from("accounts").update(patch).eq("id", parsedId.data).eq("user_id", userId).select();
+    if (error) return replyDbError(reply, error);
+    const account = ((data ?? []) as any[])[0];
+    if (!account) return reply.status(404).send({ error: "account not found" });
+    return account;
   });
 
   app.delete("/v1/accounts/:id", async (req: any, reply) => {
