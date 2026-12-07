@@ -141,6 +141,12 @@ function query(table: string) {
     then: (resolve: any) => {
       let rows = [...store[table]];
       for (const f of filters) rows = rows.filter(f);
+      // UPDATE ... select() sin .single(): PostgREST devuelve las filas ya
+      // actualizadas (array), no un objeto.
+      if (updates) {
+        for (const row of rows) Object.assign(row, updates);
+        updates = null;
+      }
       resolve({ data: rows, error: null });
     },
   };

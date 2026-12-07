@@ -61,6 +61,11 @@ function query(table: string) {
       }
       let rows=[...store[table]];
       for (const f of filters) rows=rows.filter(f);
+      // UPDATE ... select() sin .single(): PostgREST devuelve array, ya actualizado.
+      if (updates) {
+        for (const r of rows) Object.assign(r, updates);
+        updates=null;
+      }
       resolve({data: rows, error:null});
     }
   };

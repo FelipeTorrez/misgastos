@@ -2,9 +2,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import Fastify from "fastify";
 import { parseCLP, formatCLP } from "../../utils/money.js";
 
-const { accounts, updatePayloads } = vi.hoisted(() => ({
+const { accounts, updatePayloads, dbError } = vi.hoisted(() => ({
   accounts: [] as any[],
   updatePayloads: [] as any[],
+  dbError: { value: null as any },
 }));
 
 // Mock de supabase que registra el payload de cada update, para poder afirmar
@@ -14,6 +15,12 @@ vi.mock("../../lib/supabase.js", () => {
     select: (_cols?: string) => ({
       eq: (f1: string, v1: any) => ({
         eq: (f2: string, v2: any) => ({
+          // PATCH {} lee con limit(1): PostgREST devuelve array, vacío si no hay fila.
+          limit: async (_n: number) => {
+            if (dbError.value) return { data: null, error: dbError.value };
+            const rows = accounts.filter((r: any) => r[f1] === v1 && r[f2] === v2);
+            return { data: rows.map((r: any) => ({ ...r })), error: null };
+          },
           single: async () => {
             const row = accounts.find((r: any) => r[f1] === v1 && r[f2] === v2);
             return row ? { data: { ...row }, error: null } : { data: null, error: { message: "not found" } };
@@ -32,14 +39,14 @@ vi.mock("../../lib/supabase.js", () => {
       return {
         eq: (f1: string, v1: any) => ({
           eq: (f2: string, v2: any) => ({
-            select: () => ({
-              single: async () => {
-                const row = accounts.find((r: any) => r[f1] === v1 && r[f2] === v2);
-                if (!row) return { data: null, error: { message: "not found" } };
-                Object.assign(row, payload);
-                return { data: { ...row }, error: null };
-              },
-            }),
+            // PostgREST: UPDATE ... select() devuelve array (vacío si no tocó filas).
+            select: async (_cols?: string) => {
+              if (dbError.value) return { data: null, error: dbError.value };
+              const row = accounts.find((r: any) => r[f1] === v1 && r[f2] === v2);
+              if (!row) return { data: [], error: null };
+              Object.assign(row, payload);
+              return { data: [{ ...row }], error: null };
+            },
           }),
         }),
       };
@@ -75,6 +82,7 @@ describe("PATCH /v1/accounts/:id — whitelist de campos", () => {
   beforeEach(async () => {
     accounts.length = 0;
     updatePayloads.length = 0;
+    dbError.value = null;
     accounts.push({
       id: ACCOUNT_ID,
       user_id: "u1",
@@ -144,6 +152,38 @@ describe("PATCH /v1/accounts/:id — whitelist de campos", () => {
     });
     expect(res.statusCode).toBe(400);
     expect(updatePayloads).toHaveLength(0);
+  });
+
+  it("PATCH con uuid inexistente → 404 {error:'account not found'} (no 400 con PGRST116)", async () => {
+    const res = await app.inject({
+      method: "PATCH",
+      url: "/v1/accounts/99999999-9999-4999-8999-999999999999",
+      payload: { name: "Otra" },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: "account not found" });
+  });
+
+  it("PATCH {} con uuid inexistente → 404 (la lectura tampoco es 400)", async () => {
+    const res = await app.inject({
+      method: "PATCH",
+      url: "/v1/accounts/99999999-9999-4999-8999-999999999999",
+      payload: {},
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: "account not found" });
+    expect(updatePayloads).toHaveLength(0);
+  });
+
+  it("PATCH con fallo de DB → 503 db_unavailable", async () => {
+    dbError.value = { message: "db down" };
+    const res = await app.inject({
+      method: "PATCH",
+      url: `/v1/accounts/${ACCOUNT_ID}`,
+      payload: { name: "Otra" },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ error: "db down", code: "db_unavailable" });
   });
 });
 

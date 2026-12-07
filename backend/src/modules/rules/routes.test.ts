@@ -48,11 +48,16 @@ vi.mock("../../lib/supabase.js", () => {
       },
       update: (updates: any) => ({
         eq: (f1: string, v1: any) => ({
-          eq: (f2: string, v2: any) => {
-            const idx = mockRules.findIndex((r: any) => r[f1] === v1 && r[f2] === v2);
-            if (idx >= 0) Object.assign(mockRules[idx], updates);
-            return { select: () => ({ single: async () => ({ data: idx >= 0 ? mockRules[idx] : null, error: idx >= 0 ? null : { message: "not found" } }) }) };
-          }
+          eq: (f2: string, v2: any) => ({
+            // PostgREST: UPDATE ... select() devuelve array (vacío si no tocó filas).
+            select: async (_cols?: string) => {
+              if (db.error) return { data: null, error: db.error };
+              const idx = mockRules.findIndex((r: any) => r[f1] === v1 && r[f2] === v2);
+              if (idx < 0) return { data: [], error: null };
+              Object.assign(mockRules[idx], updates);
+              return { data: [mockRules[idx]], error: null };
+            },
+          })
         })
       }),
       delete: () => ({
@@ -124,6 +129,19 @@ describe("Phase 8 — Rules CRUD API", () => {
     const res = await app.inject({ method: "PATCH", url: `/v1/rules/${ruleId}`, payload: { preferred_category_id: CAT_B } });
     expect(res.statusCode).toBe(200);
     expect(res.json().preferred_category_id).toBe(CAT_B);
+  });
+
+  it("PATCH /v1/rules/:id con uuid válido inexistente → 404, no 400 con PGRST116", async () => {
+    const res = await app.inject({ method: "PATCH", url: "/v1/rules/99999999-9999-4999-8999-999999999999", payload: { preferred_category_id: CAT_B } });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: "rule not found" });
+  });
+
+  it("PATCH /v1/rules/:id con fallo de DB → 503 db_unavailable", async () => {
+    db.error = { message: "db down" };
+    const res = await app.inject({ method: "PATCH", url: "/v1/rules/99999999-9999-4999-8999-999999999999", payload: { preferred_category_id: CAT_B } });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ error: "db down", code: "db_unavailable" });
   });
 
   it("DELETE /v1/rules/:id elimina regla", async () => {

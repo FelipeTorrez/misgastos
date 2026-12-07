@@ -73,6 +73,13 @@ function makeTable(tables: any, tname: string) {
         rows.splice(0, rows.length, ...rows.filter((r: any) => !ids.has(r.id)));
         return cb({ data: doomed.map((r: any) => ({ id: r.id })), error: null });
       }
+      // PostgREST: UPDATE ... select() devuelve un array (vacío si no tocó filas).
+      if (state.patch) {
+        const rows = apply();
+        if (!rows.length) return cb({ data: [], error: null });
+        Object.assign(rows[0], state.patch);
+        return cb({ data: [rows[0]], error: null });
+      }
       return cb({ data: apply(), error: null });
     },
   };
@@ -430,6 +437,37 @@ describe("PATCH /v1/transactions/:id — whitelist zod", () => {
     // La tx se corrige igual; lo único que no se aprende es la regla.
     expect(j.category_id).toBe("00000000-0000-0000-0000-000000000001");
     expect(db.rules).toHaveLength(0);
+  });
+});
+
+describe("PATCH /v1/transactions/:id — 404 cuando el UPDATE no actualizó", () => {
+  async function buildApp() {
+    const app = Fastify();
+    await app.register(transactionRoutes);
+    return app;
+  }
+
+  it("id inexistente → 404 {error:'transaction not found'} (no 400 con PGRST116)", async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: "PATCH", url: `/v1/transactions/${TX_MISSING}`, payload: { status: "confirmed" } });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: "transaction not found" });
+  });
+
+  it("error real de DB → 503 db_unavailable", async () => {
+    db.error = { message: "db down" };
+    const app = await buildApp();
+    const res = await app.inject({ method: "PATCH", url: `/v1/transactions/${TX_MISSING}`, payload: { status: "confirmed" } });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ error: "db down", code: "db_unavailable" });
+  });
+
+  it("error 22P02 de Postgres → 400 id invalido (no 503)", async () => {
+    db.error = { message: 'invalid input syntax for type uuid: "x"', code: "22P02" };
+    const app = await buildApp();
+    const res = await app.inject({ method: "PATCH", url: `/v1/transactions/${TX1}`, payload: { status: "confirmed" } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: "id invalido" });
   });
 });
 
