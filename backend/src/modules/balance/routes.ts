@@ -2,7 +2,7 @@ import { FastifyInstance } from "fastify";
 import { supabase, getUserId, isMockMode } from "../../lib/supabase.js";
 import { mockStore } from "../../lib/mockStore.js";
 import { SYSTEM_CATEGORIES } from "../categories/routes.js";
-import { monthOverlaps, rangeDays, monthBounds, currentMonthLocal } from "../../lib/dateRange.js";
+import { rangeDays, monthBounds, currentMonthLocal } from "../../lib/dateRange.js";
 import { BalanceQuery } from "../../lib/queryDates.js";
 
 export async function balanceRoutes(app: FastifyInstance) {
@@ -67,7 +67,7 @@ export async function balanceRoutes(app: FastifyInstance) {
       }
       weekly = Object.entries(weeks).map(([week, v]) => ({ week, ...v, balance: v.income - v.expense }));
     }
-    // --- by_category: union gastos del periodo + presupuestos vigentes ---
+    // --- by_category: solo las categorías con gasto en el periodo ---
     // spent por categoría (solo expense, requiere category_id)
     const spentByCat: Record<string, number> = {};
     for (const t of rawForByCat as any[]) {
@@ -75,74 +75,28 @@ export async function balanceRoutes(app: FastifyInstance) {
         spentByCat[t.category_id] = (spentByCat[t.category_id] ?? 0) + t.amount;
       }
     }
-    // Presupuestos vigentes. En modo mes usamos el mes; en modo rango prorrateamos
-    // el monto mensual de cada categoría según el solape por día de cada mes tocado.
-    let budgetByCat = new Map<string, number>();
-    let budgets: any[] = [];
-    let catMap = new Map<string, { id: string; name: string; slug: string }>(
+    // Nombres/slugs: sistema + categorías del usuario (una sola lectura a `categories`).
+    // El presupuesto por categoría NO se calcula aquí: ninguna pantalla lo consume y
+    // costaba queries extra a `budgets` en cada llamada (ver HANDOFF).
+    const catMap = new Map<string, { id: string; name: string; slug: string }>(
       SYSTEM_CATEGORIES.map(c => [c.id, { id: c.id, name: c.name, slug: c.slug }])
     );
-    if (from && to) {
-      const overlaps = monthOverlaps(from, to);
-      const monthKeys: string[] = [];
-      for (const o of overlaps) {
-        let monthBs: any[] = [];
-        if (isMockMode) {
-          monthBs = mockStore.listBudgets(userId, o.month);
-        } else {
-          const { data: bs } = await supabase.from("budgets").select("*, categories(name, slug)").eq("user_id", userId).eq("month", o.month);
-          monthBs = bs ?? [];
-        }
-        for (const b of monthBs) {
-          budgetByCat.set(b.category_id, (budgetByCat.get(b.category_id) ?? 0) + Math.round(b.amount * o.ratio));
-          if (b.category_id && b.categories && !catMap.has(b.category_id)) {
-            catMap.set(b.category_id, { id: b.category_id, name: b.categories.name, slug: b.categories.slug });
-          }
-        }
-        // para el map de categorías, incluir todas las categorías del usuario
-        monthKeys.push(o.month);
+    if (!isMockMode) {
+      const { data: cats } = await supabase.from("categories").select("id, name, slug").or(`user_id.is.null,user_id.eq.${userId}`);
+      if (cats) {
+        for (const c of cats as any[]) catMap.set(c.id, { id: c.id, name: c.name, slug: c.slug });
       }
-      if (!isMockMode && monthKeys.length) {
-        const { data: cats } = await supabase.from("categories").select("id, name, slug").or(`user_id.is.null,user_id.eq.${userId}`);
-        if (cats) {
-          for (const c of cats as any[]) catMap.set(c.id, { id: c.id, name: c.name, slug: c.slug });
-        }
-      }
-    } else {
-      const budgetMonth = `${effMonth}-01`;
-      if (isMockMode) {
-        budgets = mockStore.listBudgets(userId, budgetMonth);
-      } else {
-        const { data: bs } = await supabase.from("budgets").select("*, categories(name, slug)").eq("user_id", userId).eq("month", budgetMonth);
-        budgets = bs ?? [];
-        const { data: cats } = await supabase.from("categories").select("id, name, slug").or(`user_id.is.null,user_id.eq.${userId}`);
-        if (cats) {
-          for (const c of cats as any[]) catMap.set(c.id, { id: c.id, name: c.name, slug: c.slug });
-        }
-        // también asegurar categorías que vienen joineadas en budgets (por si no están en map)
-        for (const b of budgets as any[]) {
-          if (b.category_id && b.categories && !catMap.has(b.category_id)) {
-            catMap.set(b.category_id, { id: b.category_id, name: b.categories.name, slug: b.categories.slug });
-          }
-        }
-      }
-      for (const b of budgets as any[]) if (b.category_id) budgetByCat.set(b.category_id, b.amount);
     }
-    const unionIds = new Set<string>([...Object.keys(spentByCat), ...budgetByCat.keys()]);
-    const by_category = [...unionIds].map(id => {
+    const by_category = Object.keys(spentByCat).map(id => {
       const cat = catMap.get(id);
       const spent = spentByCat[id] ?? 0;
-      const budget = budgetByCat.get(id) ?? null;
       const pct = expense ? Math.round((spent / expense) * 100) : 0;
-      const budget_pct = budget ? Math.round((spent / budget) * 100) : null;
       return {
         category_id: id,
         slug: cat?.slug ?? "otros",
         name: cat?.name ?? id,
         spent,
-        budget,
         pct,
-        budget_pct,
       };
     }).sort((a, b) => b.spent - a.spent);
     const range = from && to ? { from, to, days: rangeDays(from, to) } : null;
