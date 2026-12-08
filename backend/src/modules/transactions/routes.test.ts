@@ -381,6 +381,77 @@ describe("PATCH /v1/transactions/:id — whitelist zod", () => {
     expect(db.transactions[0].metadata.merged_from).toEqual(["tx-a"]);
   });
 
+  it("corregir categoría marca source 'manual', borra matched_rule y guarda la clasificación previa", async () => {
+    const cat = "00000000-0000-4000-8000-000000000002";
+    db.transactions = [
+      {
+        id: TX1,
+        user_id: "u1",
+        date: "2026-03-10",
+        amount: 1000,
+        type: "expense",
+        merchant: "Lider",
+        status: "pending_ai",
+        category_id: "00000000-0000-4000-8000-000000000001",
+        source: "ai",
+        confidence: 0.92,
+        metadata: { matched_rule: { id: "r1", merchant_normalized: "lider" }, parser_merchant: "LIDER S.A." },
+      },
+    ];
+    const app = await buildApp();
+    const res = await app.inject({
+      method: "PATCH",
+      url: `/v1/transactions/${TX1}`,
+      payload: { category_id: cat, update_rule: false },
+    });
+    expect(res.statusCode).toBe(200);
+    const j = res.json();
+    expect(j.source).toBe("manual");
+    expect(j.confidence).toBe(1);
+    expect(j.metadata.matched_rule).toBeUndefined();
+    expect(j.metadata.classification_before_correction).toEqual({
+      source: "ai",
+      confidence: 0.92,
+      matched_rule: { id: "r1", merchant_normalized: "lider" },
+    });
+    // El resto del metadata se conserva (merge, no reemplazo).
+    expect(j.metadata.parser_merchant).toBe("LIDER S.A.");
+    expect(db.transactions[0].source).toBe("manual");
+    expect(db.transactions[0].confidence).toBe(1);
+    expect(db.transactions[0].metadata.matched_rule).toBeUndefined();
+  });
+
+  it("PATCH de merchant no cambia el origen ni la clasificación previa", async () => {
+    db.transactions = [
+      {
+        id: TX1,
+        user_id: "u1",
+        date: "2026-03-10",
+        amount: 1000,
+        type: "expense",
+        merchant: "Lider",
+        status: "pending_ai",
+        category_id: "00000000-0000-4000-8000-000000000001",
+        source: "ai",
+        confidence: 0.92,
+        metadata: { matched_rule: { id: "r1", merchant_normalized: "lider" } },
+      },
+    ];
+    const app = await buildApp();
+    const res = await app.inject({
+      method: "PATCH",
+      url: `/v1/transactions/${TX1}`,
+      payload: { merchant: "Lider Express" },
+    });
+    expect(res.statusCode).toBe(200);
+    const j = res.json();
+    expect(j.source).toBe("ai");
+    expect(j.confidence).toBe(0.92);
+    expect(j.metadata.matched_rule).toEqual({ id: "r1", merchant_normalized: "lider" });
+    expect(j.metadata.classification_before_correction).toBeUndefined();
+    expect(db.transactions[0].source).toBe("ai");
+  });
+
   it("corregir categoría con preferencia → rule_saved=true y la regla queda guardada", async () => {
     db.transactions = [
       { id: TX1, user_id: "u1", date: "2026-03-10", amount: 1000, type: "expense", merchant: "Lider", status: "pending_review" },
