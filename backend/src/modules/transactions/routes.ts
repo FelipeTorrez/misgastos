@@ -50,6 +50,37 @@ export async function transactionRoutes(app: FastifyInstance) {
   const withReviewReason = (rows: any[]) =>
     rows.map((t: any) => ({ ...t, review_reason: t?.metadata?.review_reason ?? null }));
 
+  // Al corregir la categoría a mano el origen deja de ser IA/regla y pasa a
+  // 'manual' (confidence 1). La clasificación anterior se congela en
+  // metadata.classification_before_correction y se borra matched_rule, para que
+  // la app no siga mostrando "IA 95%" ni "Clasificado por tu regla: X".
+  const applyCorrectionAudit = (
+    current: any,
+    patchData: any,
+    opts: { clearsReviewReason: boolean; categoryProvided: boolean; categoryId: string | null | undefined },
+  ) => {
+    if (!current) return;
+    const nextMeta: any = { ...((current as any).metadata ?? {}) };
+    let metadataChanged = false;
+    if (opts.clearsReviewReason) {
+      nextMeta.review_reason = null;
+      metadataChanged = true;
+    }
+    const categoryChanged = opts.categoryProvided && (opts.categoryId ?? null) !== ((current as any).category_id ?? null);
+    if (categoryChanged) {
+      patchData.source = "manual";
+      patchData.confidence = 1;
+      nextMeta.classification_before_correction = {
+        source: (current as any).source ?? null,
+        confidence: (current as any).confidence ?? null,
+        matched_rule: nextMeta.matched_rule ?? null,
+      };
+      delete nextMeta.matched_rule;
+      metadataChanged = true;
+    }
+    if (metadataChanged) patchData.metadata = nextMeta;
+  };
+
   app.get("/v1/transactions", async (req: any, reply: any) => {
     const parsed = TransactionsQuery.safeParse(req.query ?? {});
     if (!parsed.success) return reply.status(400).send(parsed.error.flatten());
@@ -176,11 +207,12 @@ export async function transactionRoutes(app: FastifyInstance) {
     // PostgREST reemplaza el jsonb completo, así que se hace merge local para
     // conservar dedup_key/merged_from.
     const clearsReviewReason = !!parsed.data.category_id || patchData.status === "corrected";
+    // category_id: null también es una corrección (desclasificar), por eso se mira
+    // la presencia y no el valor truthy.
+    const categoryProvided = parsed.data.category_id !== undefined;
     if (isMockMode) {
       const existing = mockStore.getTransaction(userId, id);
-      if (existing && clearsReviewReason) {
-        patchData.metadata = { ...((existing as any).metadata ?? {}), review_reason: null };
-      }
+      applyCorrectionAudit(existing, patchData, { clearsReviewReason, categoryProvided, categoryId: parsed.data.category_id });
       const tx = mockStore.updateTransaction(userId, id, patchData);
       if (!tx) return reply.status(404).send({ error: "transaction not found" });
       // Al corregir categoría, una clasificación cacheada mala queda congelada:
@@ -222,16 +254,16 @@ export async function transactionRoutes(app: FastifyInstance) {
         ...(ruleError ? { rule_error: ruleError } : {}),
       };
     }
-    if (clearsReviewReason) {
+    if (clearsReviewReason || categoryProvided) {
       const { data: currentRows, error: currentError } = await supabase
         .from("transactions")
-        .select("metadata")
+        .select("category_id, source, confidence, metadata")
         .eq("id", id)
         .eq("user_id", userId)
         .limit(1);
       if (currentError) return replyDbError(reply, currentError);
-      const current = ((currentRows ?? []) as any[])[0];
-      if (current) patchData.metadata = { ...(current.metadata ?? {}), review_reason: null };
+      const current = ((currentRows ?? []) as any[])[0] ?? null;
+      applyCorrectionAudit(current, patchData, { clearsReviewReason, categoryProvided, categoryId: parsed.data.category_id });
     }
     // .select() sin .single(): con 0 filas PostgREST responde PGRST116 (406) y el
     // handler lo mostraba como 400 con el texto crudo de la base. Con el array se

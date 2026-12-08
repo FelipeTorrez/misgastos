@@ -1,6 +1,8 @@
 # HANDOFF — Contexto completo para continuar desarrollo
 
-> Última actualización: 2026-12-03 — **Config: el ciclo ya no dice "Ciclo actualizado" si el PUT falla (MG-133) + el modal "Agregar movimiento" muestra las 14 categorías con scroll (MG-134)** ✅ — backend `447/447` (45 files) · `tsc --noEmit` 0 · mobile `150/150` (17 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 2 merges atrás: Railway y el APK siguen con MG-132) — **sin verificación en device de ninguno de los dos (layout del modal y switch del ciclo)**. Ver §4 (-46 y -47).
+> Última actualización: 2026-12-08 — **Corregir la categoría a mano deja el origen en `manual` (auditoría honesta)** ✅ — backend `486/486` (46 files) · `tsc --noEmit` 0 · mobile sin cambios · **en el árbol de trabajo, sin commit ni push**. Ver §4 (-48).
+>
+> Anterior (2026-12-03) — **Config: el ciclo ya no dice "Ciclo actualizado" si el PUT falla (MG-133) + el modal "Agregar movimiento" muestra las 14 categorías con scroll (MG-134)** ✅ — backend `447/447` (45 files) · `tsc --noEmit` 0 · mobile `150/150` (17 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 2 merges atrás: Railway y el APK siguen con MG-132) — **sin verificación en device de ninguno de los dos (layout del modal y switch del ciclo)**. Ver §4 (-46 y -47).
 >
 > Anterior (2026-12-02) — **La cola de revisión ya cuenta los `pending_review` que cuenta la tarjeta (MG-130) + `/v1/rules` y `/v1/settings` responden 503 si la base falla (MG-129)** ✅ — backend `447/447` (45 files) · `tsc --noEmit` 0 · mobile `136/136` (15 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 5 commits atrás tras este commit de docs: Railway y el APK siguen con la versión anterior). Ver §4 (-45).
 >
@@ -39,7 +41,7 @@
 | Backend | Node.js + Fastify + tsx (watch) + Node 22 en Railway (prod), Zod para validación |
 | DB | Supabase (Postgres + RLS) — **conectada en cloud (proyecto bqnktrfwoxetbirrodmo), modo real activo** |
 | AI | Groq API (`qwen/qwen3.8-27b` actual, antes `llama-3.1-70b`) con fallback mock — **Groq real activo** |
-| Tests | Vitest — **447/447 passing** (45 files) · mobile `150/150` (17 files) · `mobile: tsc --noEmit` **0 errores** · `tests/ingestion.guard.test.ts` + `tests/agent-financiero.test.ts` + `src/modules/{settings,ranges}` |
+| Tests | Vitest — **486/486 passing** (46 files) · mobile `150/150` (17 files) · `mobile: tsc --noEmit` **0 errores** · `tests/ingestion.guard.test.ts` + `tests/agent-financiero.test.ts` + `src/modules/{settings,ranges}` |
 
 ### Estado de fases
 - ✅ Phase 0: Spec + ADRs 001–007 (`spec/`, `docs/decisions/`)
@@ -185,6 +187,11 @@ Durante la sesión del 25/08 hubo **OTRA IA/sesión editando este mismo repo sim
 ---
 
 ## 4. Cambios de la última sesión (lo más reciente primero)
+
+-48. **Corregir la categoría a mano deja el origen en `manual` (la auditoría ya no miente)** — 2026-12-08 — `backend/src/modules/transactions/routes.ts`, `backend/src/modules/transactions/routes.test.ts`:
+    - **El defecto.** `PATCH /v1/transactions/:id` guardaba `category_id`/`status` pero no tocaba `source` ni `metadata.matched_rule`: una tx `source:'ai'` con `confidence:0.92` seguía mostrando "IA 95%" en el chip (`provenanceLabel`) y "Clasificado por tu regla: X" en el detalle (`Movimientos.tsx:336`) aunque el usuario hubiera elegido la categoría.
+    - **El fix.** `applyCorrectionAudit()` (`routes.ts:57`, usado por la rama Supabase y la mock) lee `category_id, source, confidence, metadata` de la fila actual; si viene `category_id` y difiere de la actual escribe `source:'manual'`, `confidence:1`, `metadata.classification_before_correction = {source, confidence, matched_rule}` y borra `metadata.matched_rule`, con merge del resto del metadata (`parser_merchant`, `merged_from`, `dedup_key`). No toca `source` si solo se guarda preferencia (`update_rule` sin categoría) ni al restaurar un duplicado.
+    - **Verificación.** `cd backend; npx vitest run src/modules/transactions/routes.test.ts` → **36/36** (2 casos nuevos: AI 0.92 + PATCH de categoría → `manual`/1/`matched_rule` null/clasificación previa preservada; PATCH de merchant → `source:'ai'` intacto). Gate completo: **46 files / 486 tests** passed, `tsc --noEmit` 0. Sin red, base ni deploy.
 
 -47. **El modal "Agregar movimiento" mostraba 8 de las 14 categorías** — 2026-12-03 — `mobile/src/components/ui/AddMoveModal.tsx`, `mobile/src/lib/categoryPicker.ts` (+`.test.ts`):
     - **El defecto.** `AddMoveModal.tsx:76` hacía `cats.slice(0, 8)` con los chips en `flexWrap`. `GET /v1/categories` devuelve 14 filas en orden alfabético (medido hoy en prod con `curl`), así que el selector cortaba **Salud, Servicios, Suscripciones, Transferencias, Transporte y Vivienda**: al crear un gasto a mano no se podía asignar la categoría correcta.
@@ -694,7 +701,7 @@ PLAN-dev-client-fix.md                        → análisis root cause native mo
 Invoke-RestMethod http://localhost:3000/health
 
 # 2. Tests verdes?
-powershell -ExecutionPolicy Bypass -Command "cd backend; npx vitest run"    # esperar: 45 files, 447 tests passed (incluye ingestion.guard + agent-financiero + settings/ranges + ingestion.pending + budgets/routes)
+powershell -ExecutionPolicy Bypass -Command "cd backend; npx vitest run"    # esperar: 46 files, 486 tests passed (incluye ingestion.guard + agent-financiero + settings/ranges + ingestion.pending + budgets/routes)
 
 # 3. Flujo reglas funciona?
 Invoke-RestMethod -Uri http://localhost:3000/v1/rules -Method POST -Headers @{"Content-Type"="application/json"} -Body '{"merchant_normalized":"test","preferred_category_id":"00000000-0000-0000-0000-000000000001"}'
