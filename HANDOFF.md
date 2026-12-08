@@ -631,7 +631,7 @@ Durante la sesión del 25/08 hubo **OTRA IA/sesión editando este mismo repo sim
 - Donut "Distribución" queda para **v1.1** (`react-native-svg` + prebuild).
 
 ### U3 — by_category al backend ✅ 100% (backend + mobile, verificado)
-- **Backend** `balance/routes.ts`: `GET /v1/balance?month=YYYY-MM` ahora devuelve `by_category: [{category_id, slug, name, spent, budget, pct, budget_pct}]` (unión `spent` del mes + presupuestos vigentes, `pct=spent/expense`, `budget_pct=spent/budget`). Soporta `isMockMode` (SYSTEM_CATEGORIES) y Supabase real (fetch `categories` + `budgets×categories`). `Σ byCat.spent == expense` validado (`curl /v1/balance` → by_category suma 75.480).
+- **Backend** `balance/routes.ts`: `GET /v1/balance?month=YYYY-MM` ahora devuelve `by_category: [{category_id, slug, name, spent, pct}]`, solo con las categorías que tienen gasto en el periodo (sin `budget`/`budget_pct`: ninguna pantalla los leía y costaban queries extra a `budgets`; el presupuesto por categoría vive en `/v1/budgets`). `pct=spent/expense`. Soporta `isMockMode` (SYSTEM_CATEGORIES) y Supabase real (una sola lectura a `categories` para nombres/slugs). `Σ byCat.spent == expense` validado en `routes.test.ts` (mes y rango).
 - **Mobile** `useShellData.ts`: prioriza `balance.by_category` (construye `byCat` desde `spent`), fallback cliente. Sin cambio visual, fuente de verdad pasa al backend.
 - **Deploy Railway**: `Dockerfile` `node:20→22` (supabase realtime exige WebSocket nativo) + `backend/package.json` `engines.node 22.x` (Nixpacks) + `GROQ_MODEL=qwen/qwen3.8-27b` + `EXPO_PUBLIC_API_URL=https://misgastos-production-b8c6.up.railway.app` fuera de LAN.
 
