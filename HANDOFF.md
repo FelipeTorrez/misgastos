@@ -1,6 +1,8 @@
 # HANDOFF — Contexto completo para continuar desarrollo
 
-> Última actualización: 2026-12-08 — **Corregir la categoría a mano deja el origen en `manual` (auditoría honesta)** ✅ — backend `486/486` (46 files) · `tsc --noEmit` 0 · mobile sin cambios · **en el árbol de trabajo, sin commit ni push**. Ver §4 (-48).
+> Última actualización: 2026-12-09 — **Categorías: "Últimos movimientos" ya usa el día de pared (`shortDate`) y coincide con Movimientos** ✅ — mobile `180/180` (21 files) · `tsc --noEmit` 0 · **en el árbol de trabajo, sin commit ni push** — falta la comprobación en device. Ver §4 (-49).
+>
+> Anterior (2026-12-08) — **Corregir la categoría a mano deja el origen en `manual` (auditoría honesta)** ✅ — backend `486/486` (46 files) · `tsc --noEmit` 0 · mobile sin cambios · **en el árbol de trabajo, sin commit ni push**. Ver §4 (-48).
 >
 > Anterior (2026-12-03) — **Config: el ciclo ya no dice "Ciclo actualizado" si el PUT falla (MG-133) + el modal "Agregar movimiento" muestra las 14 categorías con scroll (MG-134)** ✅ — backend `447/447` (45 files) · `tsc --noEmit` 0 · mobile `150/150` (17 files) · `tsc --noEmit` 0 · **mergeado en `main` local, sin push** (`origin/main` 2 merges atrás: Railway y el APK siguen con MG-132) — **sin verificación en device de ninguno de los dos (layout del modal y switch del ciclo)**. Ver §4 (-46 y -47).
 >
@@ -41,7 +43,7 @@
 | Backend | Node.js + Fastify + tsx (watch) + Node 22 en Railway (prod), Zod para validación |
 | DB | Supabase (Postgres + RLS) — **conectada en cloud (proyecto bqnktrfwoxetbirrodmo), modo real activo** |
 | AI | Groq API (`qwen/qwen3.8-27b` actual, antes `llama-3.1-70b`) con fallback mock — **Groq real activo** |
-| Tests | Vitest — **486/486 passing** (46 files) · mobile `150/150` (17 files) · `mobile: tsc --noEmit` **0 errores** · `tests/ingestion.guard.test.ts` + `tests/agent-financiero.test.ts` + `src/modules/{settings,ranges}` |
+| Tests | Vitest — **486/486 passing** (46 files) · mobile `180/180` (21 files) · `mobile: tsc --noEmit` **0 errores** · `tests/ingestion.guard.test.ts` + `tests/agent-financiero.test.ts` + `src/modules/{settings,ranges}` |
 
 ### Estado de fases
 - ✅ Phase 0: Spec + ADRs 001–007 (`spec/`, `docs/decisions/`)
@@ -163,7 +165,7 @@ Prompt system: `Transaction Intelligence + Guard` con few-shot promo vs compra r
 - `mobile/src/lib/categories.ts`: `Category` con `type`; `mobile/src/lib/supabase.ts` simplificado a solo `API_URL` (cliente Supabase sin uso, se quitó `createClient`)
 - `mobile/src/theme/tokens.ts` + `categoryIcons.tsx`: paleta #0C1322/#182238/#223052 + 14 categorías MCI es-CL
 - `mobile/src/components/ui/`: `MIcon` (siempre), `BalanceHero`, `AddMoveModal`, `IASheet` (4 prompts locales del mes), `SwipeRow` (Pressable opaco, encuadre corregido), Card, Progress (+ `color` para tinte categoría), CategoryCircle/Tag, Amount (fix `color:string`), MonthPager, EmptyState, StatusBadge es, ListRow (fix `s.day`), Sheet, ScreenHeader, **PeriodPager**, **DateRangePicker** (calendario custom sin deps nativas), **CyclePrompt** (onboarding ciclo)
-- `mobile/src/screens/`: **Categorias** (distribución con `byCat` + últimos 5, `Progress` con `catIcon.color`), **Movimientos** (sub-tab con `SwipeRow` compartido), **Presupuesto** (metas, `CopyPrev`, `deleteBudget`, `editBudget` al tocar, `SwipeRow` con `Pressable`), `IngestionTest` (+ `onReload`), `Config` (+ `Notificaciones` con `simulate`/`resendActive`/`postTestVisible` + `onReload`), `GaleriaUI` sin sonda; `Dashboard`/`BalanceCard`/`BudgetBar`/`demoData`/`dataset100` (mobile) **eliminados** (código muerto)
+- `mobile/src/screens/`: **Categorias** (distribución con `byCat` + últimos 5, `Progress` con `catIcon.color`; la fecha de la fila usa `shortDate` → día de pared, igual que Movimientos), **Movimientos** (sub-tab con `SwipeRow` compartido), **Presupuesto** (metas, `CopyPrev`, `deleteBudget`, `editBudget` al tocar, `SwipeRow` con `Pressable`), `IngestionTest` (+ `onReload`), `Config` (+ `Notificaciones` con `simulate`/`resendActive`/`postTestVisible` + `onReload`), `GaleriaUI` sin sonda; `Dashboard`/`BalanceCard`/`BudgetBar`/`demoData`/`dataset100` (mobile) **eliminados** (código muerto)
 - `mobile/src/native/allowlist.json` (15 prefijos, fuente única) + `backend/src/modules/ingestion/allowlist.ts` espejo server-side `isAllowlisted()`; `mobile/src/native/NotificationListener.ts` + `android/.../NotificationListener*.kt` sincronizados v2: `cl.android`=Falabella, `com.google.android.gms`=Wallet via GMS (Billetera de Google), `cl.bancochile/bci/santander/bancoestado/scotiabank/itau`, `walletnfcrel`, `mercadopago`, `mach/tenpo` (`DEBUG_SELF` tests, `postTestNotification`, `setApiUrl` en `SharedPreferences`)
 - `mobile/.env.local`: `EXPO_PUBLIC_API_URL=https://misgastos-production-b8c6.up.railway.app` (fuera de LAN, Railway Node 22) — `EXPO_PUBLIC_SUPABASE_URL` aún en LAN pero sin uso
 - APK **release** INSTALADA (bundle embebido, contiene URL Railway); debug NO se usa
@@ -187,6 +189,11 @@ Durante la sesión del 25/08 hubo **OTRA IA/sesión editando este mismo repo sim
 ---
 
 ## 4. Cambios de la última sesión (lo más reciente primero)
+
+-49. **Categorías mostraba un día distinto que Movimientos (5 de 32 filas del mes)** — 2026-12-09 — `mobile/src/screens/Categorias.tsx`, `mobile/src/lib/format.test.ts`:
+    - **El defecto.** `Categorias.tsx:178` formateaba `new Date(t.date).toLocaleDateString("es-CL")` (día del TZ del proceso), mientras Movimientos usa `shortDate` → `wallYMD`. Las filas de ingesta son hora de pared `${date}T${time}:00Z`, así que una compra entre 00:00 y 02:59 se dibujaba el día anterior: medido 2026-12-09 sobre `GET /v1/transactions?month=2026-12&limit=500` (32 filas), **5 de 32 (15,6 %)** diferían — 'Easy Las Condes $22.760' y 'Parking Costanera $2.600' (`2026-12-01T01:05:00Z`) salían como 30-11, 'Uber $16.604' como 03-12 y 2× 'Labaliza $2.000' como 08-12. En el histórico son 5 de 403 (1,2 %) porque el formato hora-de-pared empieza en diciembre. Es el resto de MG-059: el fix quedó en `lib/format`, esta pantalla se quedó con el naive.
+    - **El fix.** `import { fmtCLP, shortDate }` y solo la expresión de fecha de esa línea pasa a `shortDate(t.date)`. Ni el `.sort` por `new Date(...).getTime()` (ordenar por instante es correcto), ni el resto de la fila cambian.
+    - **Verificación.** `cd mobile; npm test` → **21 files / 180 tests** (nuevo caso `shortDate("2026-12-01T01:05:00Z", new Date(2026, 11, 5)) === "01-12"`, el string exacto del productor que antes daba 30-11); `npx tsc --noEmit` → **0**. Falta device: abrir Categorías y ver 'Easy Las Condes' en 01-12, no 30-11. Sin red, base ni deploy.
 
 -48. **Corregir la categoría a mano deja el origen en `manual` (la auditoría ya no miente)** — 2026-12-08 — `backend/src/modules/transactions/routes.ts`, `backend/src/modules/transactions/routes.test.ts`:
     - **El defecto.** `PATCH /v1/transactions/:id` guardaba `category_id`/`status` pero no tocaba `source` ni `metadata.matched_rule`: una tx `source:'ai'` con `confidence:0.92` seguía mostrando "IA 95%" en el chip (`provenanceLabel`) y "Clasificado por tu regla: X" en el detalle (`Movimientos.tsx:336`) aunque el usuario hubiera elegido la categoría.

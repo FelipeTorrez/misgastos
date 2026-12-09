@@ -22,6 +22,13 @@ describe("shortDate", () => {
   it("fecha pelada → ese día tal cual", () => {
     expect(shortDate("2026-11-19", new Date(2026, 5, 15))).toBe("19-11");
   });
+
+  it("productor de ingesta (hora de pared) → mismo día que Movimientos (01-12, no 30-11)", () => {
+    // `${date}T${time}:00Z` es lo que escribe backend ingestion/routes.ts para
+    // 'Easy Las Condes' / 'Parking Costanera'. El naive `new Date(iso).toLocaleDateString`
+    // restaba 3h y daba 30-11.
+    expect(shortDate("2026-12-01T01:05:00Z", new Date(2026, 11, 5))).toBe("01-12");
+  });
 });
 
 describe("wallYMD / fmtWallDate", () => {
