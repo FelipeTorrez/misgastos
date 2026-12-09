@@ -2,6 +2,7 @@ import { Alert, View, Text, FlatList, ScrollView, StyleSheet, TextInput, Touchab
 import { useEffect, useState } from "react";
 import { fmtCLP, fmtDate, fmtWallDate, shortDate } from "../lib/format";
 import { confirmDelete } from "../lib/confirmDelete";
+import { patchOutcome } from "../lib/confirmPatch";
 import { filterTxs } from "../lib/search";
 import { isDescartado, splitDescartados } from "../lib/visibleTxs";
 import { API_URL } from "../lib/supabase";
@@ -54,12 +55,18 @@ export function Movimientos({ txs, truncated, limit, cats, month: _month, filter
   const notify = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2600); };
 
   async function confirmTx(tx: any) {
+    // Optimista, pero reversible: con la base caída el PATCH responde 503 y
+    // antes el chip quedaba "Confirmado" hasta recargar.
+    const prevStatus = tx.status;
     setLocal(prev => prev.map(t => (t.id === tx.id ? { ...t, status: "confirmed" } : t)));
-    try {
-      await fetch(`${API_URL}/v1/transactions/${tx.id}`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "confirmed" }),
-      });
-    } catch {}
+    const res = await fetch(`${API_URL}/v1/transactions/${tx.id}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "confirmed" }),
+    }).catch(() => null);
+    if (patchOutcome(res) !== "ok") {
+      setLocal(prev => prev.map(t => (t.id === tx.id ? { ...t, status: prevStatus } : t)));
+      notify("No se pudo confirmar");
+      return;
+    }
     onRefresh?.();
   }
 
