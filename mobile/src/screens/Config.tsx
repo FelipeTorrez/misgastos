@@ -8,6 +8,7 @@ import { UserSettings, fetchSettings, saveSettings } from "../lib/useShellData";
 import { currentCycle, rangeLabel } from "../lib/billingCycle";
 import { hasPermission, requestPermission, simulateBankNotification, resendActive, postTestNotificationVisible } from "../native/NotificationListener";
 import { countTransactions, confirmMessage, cleanAllTransactions, cleanSummary } from "../lib/cleanBase";
+import { healthBadge } from "../lib/healthBadge";
 
 export function Config({ devMode, setDevMode, onNavigate, onReload, settings, onCycleChange }: {
   devMode: boolean;
@@ -36,6 +37,10 @@ export function Config({ devMode, setDevMode, onNavigate, onReload, settings, on
   }, []);
 
   const cyclePreview = currentCycle(cycleDay);
+  // Sólo status "ok" es verde: un /health degradado (columna faltante, env
+  // placeholder) tiene que verse rojo con el detalle, no "Conectado".
+  const hb = healthBadge(health);
+  const hbColor = hb.tone === "ok" ? C.positive : hb.tone === "degraded" ? C.negative : C.dim;
   const notifyCycle = (m: string) => { setCycleMsg({ text: m, ok: true }); setTimeout(() => setCycleMsg(null), 2400); };
 
   async function saveCycle(day: number, enabled: boolean | null) {
@@ -117,7 +122,10 @@ export function Config({ devMode, setDevMode, onNavigate, onReload, settings, on
         <Text style={s.row}>API: <Text style={s.mono}>{API_URL}</Text></Text>
         {health ? (
           <>
-            <Text style={s.row}>Estado: <Text style={{ color: C.positive }}>● Conectado</Text></Text>
+            <Text style={s.row}>Estado: <Text style={{ color: hbColor }}>● {hb.label}</Text></Text>
+            {hb.detail !== null && (
+              <Text style={[s.row, { color: C.negative }]}>Detalle: {hb.detail}</Text>
+            )}
             <Text style={s.row}>Versión: {health.version}</Text>
             <Text style={s.row}>Fase: {health.phase}</Text>
             <Text style={s.row}>Modo: {health.phase?.includes("mock") ? "Mock" : "Supabase real"}</Text>
