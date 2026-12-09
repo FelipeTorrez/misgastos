@@ -1,6 +1,8 @@
 # HANDOFF — Contexto completo para continuar desarrollo
 
-> Última actualización: 2026-12-09 — **Categorías: "Últimos movimientos" ya usa el día de pared (`shortDate`) y coincide con Movimientos** ✅ — mobile `180/180` (21 files) · `tsc --noEmit` 0 · **en el árbol de trabajo, sin commit ni push** — falta la comprobación en device. Ver §4 (-49).
+> Última actualización: 2026-12-09 — **Config solo dice "Conectado" si `/health` responde `status:"ok"`; un backend degradado se ve en rojo con el detalle** ✅ — mobile `187/187` (22 files) · `tsc --noEmit` 0 · **en el árbol de trabajo, sin commit ni push** — falta la comprobación en device. Ver §4 (-50).
+>
+> Anterior (2026-12-09) — **Categorías: "Últimos movimientos" ya usa el día de pared (`shortDate`) y coincide con Movimientos** ✅ — mobile `180/180` (21 files) · `tsc --noEmit` 0 · **en el árbol de trabajo, sin commit ni push** — falta la comprobación en device. Ver §4 (-49).
 >
 > Anterior (2026-12-08) — **Corregir la categoría a mano deja el origen en `manual` (auditoría honesta)** ✅ — backend `486/486` (46 files) · `tsc --noEmit` 0 · mobile sin cambios · **en el árbol de trabajo, sin commit ni push**. Ver §4 (-48).
 >
@@ -189,6 +191,12 @@ Durante la sesión del 25/08 hubo **OTRA IA/sesión editando este mismo repo sim
 ---
 
 ## 4. Cambios de la última sesión (lo más reciente primero)
+
+-50. **Config decía "● Conectado" en verde aunque `/health` respondiera `degraded`** — 2026-12-09 — `mobile/src/lib/healthBadge.ts`, `mobile/src/lib/healthBadge.test.ts`, `mobile/src/screens/Config.tsx`:
+    - **El defecto.** La Card "Conexión" (`Config.tsx:118-124`) pintaba `Estado: ● Conectado` con `C.positive` **siempre** que el `fetch` devolviera JSON, e imprimía solo `version`/`phase`: no leía `status`, ni `schema.ok`/`schema.missing`, ni `config.missing`. `/health` ya devuelve `status: "ok"|"degraded"` con `schema:{ok,missing,unchecked?}` y `config:{missing,placeholder}` desde MG-084/MG-106. Hoy prod está `ok` (impacto 0), pero el escenario ocurrió: cuando faltaba `transactions.metadata`, `/health` decía `degraded` con `missing:["transactions.metadata"]` y la pantalla seguía verde — es la única superficie de diagnóstico del backend desde el celular.
+    - **El fix.** Helper puro `healthBadge(h)` → `{label, tone:'ok'|'degraded'|'unknown', detail}`: sin `h` o sin `status` string → `unknown` ("Verificando..."); `status === "ok"` → "Conectado"/`ok`/sin detalle; cualquier otro status → "Degradado"/`degraded` con los primeros 3 nombres de `schema.missing` → `config.missing` → `config.placeholder` → `schema.unchecked` unidos por `, `. `Config.tsx` usa el label con `C.positive`/`C.negative`/`C.dim` según tone y añade `Detalle: …` en rojo solo si no es null; `version`/`phase`/`Modo` quedan igual.
+    - **Por qué `unchecked` también es degradado.** `checkSchema` marca `ok:false` (y `/health` `status:"degraded"`) cuando no pudo verificar una columna: no verificar no es estar sano (pitfall 54). El helper no re-interpreta `ok`, solo obedece `status`.
+    - **Verificación.** `cd mobile; npm test` → **22 files / 187 tests** (nuevo `healthBadge.test.ts`, 7 casos: ok; degraded por `schema.missing` con el caso histórico `transactions.metadata`; por `config.placeholder`; por `schema.unchecked`; tope de 3 nombres; objeto vacío → unknown; `null`/`undefined` → unknown). `npx tsc --noEmit` → **0**. Falta device: levantar el backend local en `:3999` con `SUPABASE_SERVICE_ROLE_KEY` inválida y ver "Degradado" en rojo. Sin red, base ni deploy.
 
 -49. **Categorías mostraba un día distinto que Movimientos (5 de 32 filas del mes)** — 2026-12-09 — `mobile/src/screens/Categorias.tsx`, `mobile/src/lib/format.test.ts`:
     - **El defecto.** `Categorias.tsx:178` formateaba `new Date(t.date).toLocaleDateString("es-CL")` (día del TZ del proceso), mientras Movimientos usa `shortDate` → `wallYMD`. Las filas de ingesta son hora de pared `${date}T${time}:00Z`, así que una compra entre 00:00 y 02:59 se dibujaba el día anterior: medido 2026-12-09 sobre `GET /v1/transactions?month=2026-12&limit=500` (32 filas), **5 de 32 (15,6 %)** diferían — 'Easy Las Condes $22.760' y 'Parking Costanera $2.600' (`2026-12-01T01:05:00Z`) salían como 30-11, 'Uber $16.604' como 03-12 y 2× 'Labaliza $2.000' como 08-12. En el histórico son 5 de 403 (1,2 %) porque el formato hora-de-pared empieza en diciembre. Es el resto de MG-059: el fix quedó en `lib/format`, esta pantalla se quedó con el naive.
