@@ -12,6 +12,7 @@ import { settingsRoutes } from "./modules/settings/routes.js";
 import { supabase, isMockMode } from "./lib/supabase.js";
 import { checkSchema, type SchemaCheckResult } from "./lib/schemaCheck.js";
 import { checkEnv } from "./lib/env.js";
+import { DEFAULT_GROQ_MODEL } from "./ai/providers/GroqProvider.js";
 
 const app = Fastify({ logger: true });
 await app.register(cors, { origin: true });
@@ -27,6 +28,17 @@ if (!configOk) {
     process.exit(1);
   }
   app.log.warn(`config: entorno incompleto (sólo bloqueante en production) → ${detail}`);
+}
+
+// Mismo criterio que la ingesta (ingestion/routes.ts): sin key el provider es
+// mock, GroqProvider también cae a mock. Se publica en /health para que un
+// deploy sin key no parezca sano con la clasificación IA apagada.
+const aiStatus = {
+  provider: process.env.GROQ_API_KEY ? "groq" : "mock",
+  model: process.env.GROQ_MODEL ?? DEFAULT_GROQ_MODEL,
+} as const;
+if (aiStatus.provider === "mock") {
+  app.log.warn(`ai: proveedor mock (GROQ_API_KEY ausente) → clasificación IA desactivada (modelo ${aiStatus.model})`);
 }
 
 // Verificación única al arrancar: /health no consulta la base por request.
@@ -48,11 +60,12 @@ if (!isMockMode && process.env.NODE_ENV !== "test") {
 }
 
 app.get("/health", async () => ({
-  status: schemaStatus.ok && configOk ? "ok" : "degraded",
+  status: schemaStatus.ok && configOk && configStatus.warnings.length === 0 ? "ok" : "degraded",
   version: "0.4.1-finan",
   phase: "Agente Financiero Finan (promo-hardening)",
   schema: schemaStatus,
   config: configStatus,
+  ai: aiStatus,
 }));
 
 await app.register(categoryRoutes);

@@ -20,7 +20,7 @@ describe("checkEnv — validación de entorno en producción", () => {
 
   it("development sin key → vacío (no bloquea dev)", () => {
     const res = checkEnv({ NODE_ENV: "development" });
-    expect(res).toEqual({ missing: [], placeholder: [] });
+    expect(res).toEqual({ missing: [], placeholder: [], warnings: [] });
   });
 
   it("production con key real → vacío", () => {
@@ -28,8 +28,28 @@ describe("checkEnv — validación de entorno en producción", () => {
       NODE_ENV: "production",
       SUPABASE_URL: "https://x.supabase.co",
       SUPABASE_SERVICE_ROLE_KEY: "eyJhbGciOiJIUzI1NiJ9.real.signature",
+      GROQ_API_KEY: "gsk_real",
     });
-    expect(res).toEqual({ missing: [], placeholder: [] });
+    expect(res).toEqual({ missing: [], placeholder: [], warnings: [] });
+  });
+
+  it("production sin GROQ_API_KEY → warning de IA en mock (no es missing)", () => {
+    const res = checkEnv({
+      NODE_ENV: "production",
+      SUPABASE_URL: "https://x.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "eyJhbGciOiJIUzI1NiJ9.real.signature",
+      GROQ_API_KEY: "",
+    });
+    expect(res.warnings).toHaveLength(1);
+    expect(res.warnings[0]).toContain("GROQ_API_KEY");
+    expect(res.warnings[0]).toContain("mock");
+    expect(res.missing).toEqual([]);
+    expect(res.placeholder).toEqual([]);
+  });
+
+  it("development sin GROQ_API_KEY → sin warnings (IA mock es normal en dev)", () => {
+    const res = checkEnv({ NODE_ENV: "development" });
+    expect(res.warnings).toEqual([]);
   });
 });
 
