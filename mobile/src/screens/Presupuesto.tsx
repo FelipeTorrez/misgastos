@@ -13,6 +13,7 @@ import { API_URL } from "../lib/supabase";
 import { fmtCLP, budgetDetailLabel } from "../lib/format";
 import { cycleDays, prevRange } from "../lib/billingCycle";
 import { cyclePace } from "../lib/pace";
+import { copyPrevPlan } from "../lib/copyPrev";
 
 export function Presupuesto({ budgets, cats, month, onRefresh, rangeActive, range, onGoMonth }: {
   budgets: Budget[];
@@ -27,7 +28,11 @@ export function Presupuesto({ budgets, cats, month, onRefresh, rangeActive, rang
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [amountText, setAmountText] = useState("");
   const [toast, setToast] = useState<string | null>(null);
-  const [prevLimits, setPrevLimits] = useState(0);
+  // null = no se pudo leer el ciclo anterior (distinto de "no había límites": 0).
+  const [prevLimits, setPrevLimits] = useState<number | null>(null);
+  const [prevRetry, setPrevRetry] = useState(0);
+
+  const hasPrev = (prevLimits ?? 0) > 0;
 
   const notify = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2800); };
   const expenseCats = cats.filter(c => c.type === "expense");
@@ -52,22 +57,25 @@ export function Presupuesto({ budgets, cats, month, onRefresh, rangeActive, rang
 
   // ¿Cuántos límites de ciclo hay en el ciclo anterior? Solo para ofrecer la herencia
   // explícita en el estado vacío. El GET es de solo lectura (no crea filas).
+  // Un fallo de lectura queda en null: no se puede afirmar que el ciclo pasado
+  // no tenía límites. `prevRetry` re-dispara el efecto desde el botón Reintentar.
   useEffect(() => {
-    if (!rangeActive || !range) { setPrevLimits(0); return; }
+    if (!rangeActive || !range) { setPrevLimits(null); return; }
     let alive = true;
     const prev = prevRange(range.from, range.to);
     (async () => {
       try {
         const res = await fetch(`${API_URL}/v1/budgets?from=${prev.from}&to=${prev.to}`);
-        const list = res.ok ? await res.json() : [];
+        if (!res.ok) { if (alive) setPrevLimits(null); return; }
+        const list = await res.json();
         const n = (Array.isArray(list) ? list : []).filter((b: any) => b.period === "cycle").length;
         if (alive) setPrevLimits(n);
       } catch {
-        if (alive) setPrevLimits(0);
+        if (alive) setPrevLimits(null);
       }
     })();
     return () => { alive = false; };
-  }, [rangeActive, range?.from, range?.to]);
+  }, [rangeActive, range?.from, range?.to, prevRetry]);
 
   function catForBudget(b: Budget): Category {
     return cats.find(c => c.id === b.category_id) ?? { id: b.category_id!, label: b.categories?.name ?? "", slug: b.categories?.slug ?? "", type: "expense" };
@@ -130,12 +138,18 @@ export function Presupuesto({ budgets, cats, month, onRefresh, rangeActive, rang
     const prev = shiftMonth(month, -1);
     try {
       const res = await fetch(`${API_URL}/v1/budgets?month=${prev}-01`);
-      const list = res.ok ? await res.json() : [];
-      const withCat = (Array.isArray(list) ? list : []).filter((b: any) => b.category_id);
-      if (withCat.length === 0) { notify(`No hay presupuestos en ${monthLabel(prev)} para copiar`); return; }
+      // 4xx/5xx no significa "vacío": no se puede afirmar que no había nada.
+      if (!res.ok) { notify(`No se pudo leer ${monthLabel(prev)}`); return; }
+      const list = await res.json();
+      const { toCreate, skipped } = copyPrevPlan(list, budgets);
+      if (toCreate.length === 0) {
+        notify(skipped > 0
+          ? "Nada nuevo para importar (ya estaban definidos)"
+          : `No hay presupuestos en ${monthLabel(prev)} para copiar`);
+        return;
+      }
       let ok = 0;
-      for (const b of withCat) {
-        if (budgets.find(x => x.category_id === b.category_id)) continue;
+      for (const b of toCreate) {
         const r = await fetch(`${API_URL}/v1/budgets`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -189,15 +203,23 @@ export function Presupuesto({ budgets, cats, month, onRefresh, rangeActive, rang
           <Text style={s.emptySub}>{rangeActive ? "Define un límite para este ciclo o copia los del ciclo anterior." : "Configura tus categorías o copia las del mes anterior."}</Text>
           {rangeActive ? (
             <View style={s.emptyBtns}>
-              {prevLimits > 0 ? (
+              {prevLimits === null ? (
+                <View style={s.prevErr}>
+                  <Text style={s.prevErrText}>No se pudieron leer los límites anteriores</Text>
+                  <TouchableOpacity style={s.ghostBtn} onPress={() => setPrevRetry(n => n + 1)} activeOpacity={0.85}>
+                    <MIcon name="refresh" size={14} color={C.primary} />
+                    <Text style={s.ghostBtnText}>Reintentar</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : prevLimits > 0 ? (
                 <TouchableOpacity style={s.primaryBtn} onPress={inheritPrev} activeOpacity={0.85}>
                   <MIcon name="content-duplicate" size={14} color="#04121F" />
                   <Text style={s.primaryBtnText}>{`Heredar ${prevLimits} ${prevLimits === 1 ? "límite" : "límites"} del ciclo anterior`}</Text>
                 </TouchableOpacity>
               ) : null}
-              <TouchableOpacity style={prevLimits > 0 ? s.ghostBtn : s.primaryBtn} onPress={openConfig} activeOpacity={0.85}>
-                <MIcon name="cog" size={14} color={prevLimits > 0 ? C.primary : "#04121F"} />
-                <Text style={prevLimits > 0 ? s.ghostBtnText : s.primaryBtnText}>Configurar</Text>
+              <TouchableOpacity style={hasPrev ? s.ghostBtn : s.primaryBtn} onPress={openConfig} activeOpacity={0.85}>
+                <MIcon name="cog" size={14} color={hasPrev ? C.primary : "#04121F"} />
+                <Text style={hasPrev ? s.ghostBtnText : s.primaryBtnText}>Configurar</Text>
               </TouchableOpacity>
               <TouchableOpacity style={s.ghostBtn} onPress={copyPrev} activeOpacity={0.85}>
                 <MIcon name="content-copy" size={14} color={C.primary} />
@@ -337,6 +359,8 @@ const s = StyleSheet.create({
   emptyTitle: { color: C.text, fontSize: 16, fontWeight: "700", textAlign: "center" },
   emptySub: { color: C.dim, fontSize: 13, textAlign: "center", lineHeight: 19 },
   emptyBtns: { marginTop: 16, gap: 10, width: "100%", alignItems: "center" },
+  prevErr: { alignItems: "center", gap: 8, paddingHorizontal: 12 },
+  prevErrText: { color: C.warning, fontSize: 12, fontWeight: "700", textAlign: "center" },
   primaryBtn: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: C.primary, paddingHorizontal: 22, paddingVertical: 11, borderRadius: R.pill },
   primaryBtnText: { color: "#04121F", fontWeight: "800", fontSize: 13 },
   ghostBtn: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 18, paddingVertical: 10, borderRadius: R.pill, borderWidth: 1, borderColor: C.primary },
