@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 // --- mock supabase antes de importar rutas ---
 const CAT_SUPER = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -79,6 +79,7 @@ vi.mock("../src/lib/supabase.js", () => ({
 }));
 
 import app from "../src/index.js";
+import { DEFAULT_GROQ_MODEL } from "../src/ai/providers/GroqProvider.js";
 
 beforeEach(()=> reset());
 
@@ -149,5 +150,62 @@ describe("#2 Integration — Phase 1 Core Finance", () => {
     const patched = await app.inject({ method:"PATCH", url:`/v1/transactions/${created.id}`, headers:{ "x-user-id":"user-aaa"}, payload:{ category_id:CAT_SUPER}});
     expect(patched.statusCode).toBe(200);
     expect(JSON.parse(patched.body).status).toBe("corrected");
+  });
+});
+
+// Un deploy sin GROQ_API_KEY clasifica con mock (compras quedan pending_review);
+// /health tiene que publicarlo en vez de responder "ok" y callarse.
+describe("#health — estado de la IA", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.doUnmock("../src/lib/env.js");
+    vi.resetModules();
+  });
+
+  async function boot() {
+    vi.resetModules();
+    const mod = await import("../src/index.js");
+    return mod.default;
+  }
+
+  it("sin GROQ_API_KEY → ai.provider='mock' y en test no degrada", async () => {
+    vi.stubEnv("GROQ_API_KEY", "");
+    const fresh = await boot();
+    const body = JSON.parse((await fresh.inject({ method: "GET", url: "/health" })).body);
+    expect(body.ai.provider).toBe("mock");
+    expect(body.ai.model).toBe(process.env.GROQ_MODEL ?? DEFAULT_GROQ_MODEL);
+    // En dev/test la IA mock es un modo válido: no debe pintar el health rojo.
+    expect(body.status).toBe("ok");
+  });
+
+  it("con GROQ_API_KEY → ai.provider='groq'", async () => {
+    vi.stubEnv("GROQ_API_KEY", "gsk_test_no_se_usa");
+    const fresh = await boot();
+    const body = JSON.parse((await fresh.inject({ method: "GET", url: "/health" })).body);
+    expect(body.ai.provider).toBe("groq");
+  });
+
+  it("GROQ_MODEL custom → ai.model lo refleja", async () => {
+    vi.stubEnv("GROQ_API_KEY", "");
+    vi.stubEnv("GROQ_MODEL", "modelo-de-prueba");
+    const fresh = await boot();
+    const body = JSON.parse((await fresh.inject({ method: "GET", url: "/health" })).body);
+    expect(body.ai.model).toBe("modelo-de-prueba");
+  });
+
+  it("config con warning de GROQ ausente → status='degraded'", async () => {
+    vi.stubEnv("GROQ_API_KEY", "");
+    vi.doMock("../src/lib/env.js", () => ({
+      checkEnv: () => ({
+        missing: [],
+        placeholder: [],
+        warnings: ["GROQ_API_KEY ausente: clasificación IA en modo mock"],
+      }),
+    }));
+    const fresh = await boot();
+    const body = JSON.parse((await fresh.inject({ method: "GET", url: "/health" })).body);
+    expect(body.status).toBe("degraded");
+    expect(body.config.warnings).toHaveLength(1);
+    expect(body.ai.provider).toBe("mock");
   });
 });

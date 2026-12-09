@@ -8,7 +8,7 @@
  * `process.env`) para poder testearla con objetos.
  */
 
-export type EnvCheckResult = { missing: string[]; placeholder: string[] };
+export type EnvCheckResult = { missing: string[]; placeholder: string[]; warnings: string[] };
 
 export type EnvLike = Record<string, string | undefined>;
 
@@ -24,10 +24,19 @@ const PLACEHOLDERS: Record<string, string[]> = {
  * o con la key de ejemplo, así que ahí un faltante no es un error.
  */
 export function checkEnv(env: EnvLike = process.env): EnvCheckResult {
-  if (env.NODE_ENV !== "production") return { missing: [], placeholder: [] };
+  if (env.NODE_ENV !== "production") return { missing: [], placeholder: [], warnings: [] };
 
   const missing: string[] = [];
   const placeholder: string[] = [];
+  const warnings: string[] = [];
+
+  // Sin GROQ_API_KEY la ingesta arma el provider mock: la clasificación IA —la
+  // feature central— queda apagada y las compras nuevas se guardan en
+  // pending_review. No bloquea el boot (mock es un modo válido), pero /health
+  // no puede decir "ok".
+  if (!env.GROQ_API_KEY?.trim()) {
+    warnings.push("GROQ_API_KEY ausente: clasificación IA en modo mock (compras nuevas quedan pending_review)");
+  }
 
   for (const name of REQUIRED_ENV) {
     const value = env[name]?.trim();
@@ -42,5 +51,5 @@ export function checkEnv(env: EnvLike = process.env): EnvCheckResult {
     }
   }
 
-  return { missing, placeholder };
+  return { missing, placeholder, warnings };
 }
