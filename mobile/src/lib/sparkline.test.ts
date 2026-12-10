@@ -57,4 +57,37 @@ describe("dailyExpenseSeries", () => {
   it("(h) rango futuro -> []", () => {
     expect(dailyExpenseSeries([], { from: "2027-01-20", to: "2027-02-19" }, { today: "2026-11-19" })).toEqual([]);
   });
+
+  it("(i) hoy a mitad de ciclo: el último punto es un bucket completo", () => {
+    const range = { from: "2026-11-20", to: "2026-12-19" };
+    const txs = Array.from({ length: 21 }, (_, i) => {
+      const d = new Date(Date.UTC(2026, 10, 20 + i));
+      return { amount: 10000, type: "expense", date: `${d.toISOString().slice(0, 10)}T12:00:00Z` };
+    });
+    const out = dailyExpenseSeries(txs, range, { today: "2026-12-10", maxPoints: 20 });
+    expect(out).toHaveLength(10);
+    expect(new Set(out).size).toBe(1);
+    expect(out[0]).toBe(20000);
+  });
+
+  it("(j) hoy = primer día del ciclo -> []", () => {
+    const range = { from: "2026-11-20", to: "2026-12-19" };
+    const out = dailyExpenseSeries(
+      [{ amount: 10000, type: "expense", date: "2026-11-20T12:00:00Z" }],
+      range,
+      { today: "2026-11-20", maxPoints: 20 }
+    );
+    expect(out).toEqual([]);
+  });
+
+  it("(k) hoy = último día del ciclo -> 15 puntos de 20000", () => {
+    const range = { from: "2026-11-20", to: "2026-12-19" };
+    const txs = Array.from({ length: 30 }, (_, i) => {
+      const d = new Date(Date.UTC(2026, 10, 20 + i));
+      return { amount: 10000, type: "expense", date: `${d.toISOString().slice(0, 10)}T12:00:00Z` };
+    });
+    const out = dailyExpenseSeries(txs, range, { today: "2026-12-19", maxPoints: 20 });
+    expect(out).toHaveLength(15);
+    expect(out.every((v) => v === 20000)).toBe(true);
+  });
 });
