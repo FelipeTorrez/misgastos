@@ -54,6 +54,8 @@ export function sparklinePoints(values: number[], width: number, height: number)
  * - Recorta el final en `today` para no dibujar días futuros como caída a cero.
  * - Si el rango supera `maxPoints`, agrega días consecutivos en buckets
  *   (un ciclo 20→20 de 28-31 días queda en 14-16 puntos, dentro de 12-20).
+ * - El bucket se calcula con los días del rango COMPLETO y solo se emiten
+ *   buckets completos, así el último punto nunca cubre medio día.
  * - Rango inválido o futuro → [].
  */
 export function dailyExpenseSeries(
@@ -84,11 +86,16 @@ export function dailyExpenseSeries(
   }
 
   const maxPoints = Math.max(1, Math.floor(opts?.maxPoints ?? 20));
-  const bucket = Math.max(1, Math.ceil(days / maxPoints));
+  const totalDays = Math.round((toMs - fromMs) / DAY_MS) + 1;
+  const bucket = Math.max(1, Math.ceil(totalDays / maxPoints));
+  const full = Math.floor(days / bucket);
+  if (full === 0) return [];
+
   const out: number[] = [];
-  for (let i = 0; i < days; i += bucket) {
+  for (let k = 0; k < full; k++) {
+    const start = k * bucket;
     let sum = 0;
-    for (let j = i; j < Math.min(i + bucket, days); j++) sum += perDay[j]!;
+    for (let j = start; j < start + bucket; j++) sum += perDay[j]!;
     out.push(sum);
   }
   return out;
