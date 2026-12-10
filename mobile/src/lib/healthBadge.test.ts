@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { healthBadge } from "./healthBadge";
+import { connectionMode, healthBadge } from "./healthBadge";
 
 describe("healthBadge", () => {
   it("status ok → Conectado verde sin detalle", () => {
@@ -67,5 +67,28 @@ describe("healthBadge", () => {
   it("sin respuesta todavía → Verificando...", () => {
     expect(healthBadge(null)).toEqual({ label: "Verificando...", tone: "unknown", detail: null });
     expect(healthBadge(undefined).tone).toBe("unknown");
+  });
+});
+
+describe("connectionMode", () => {
+  it("mode mock → Mock (sin Supabase)", () => {
+    const m = connectionMode({ mode: "mock" });
+    expect(m.label).toBe("Mock (sin Supabase)");
+    expect(m.mode).toBe("mock");
+  });
+
+  it("mode supabase → Supabase", () => {
+    const m = connectionMode({ mode: "supabase" });
+    expect(m.label).toBe("Supabase");
+    expect(m.mode).toBe("supabase");
+  });
+
+  it("sin mode (backend viejo) → — , no se adivina por phase", () => {
+    // phase con "mock" ya no debe influir: el campo es la única fuente.
+    expect(connectionMode({ phase: "mock", status: "ok" }).label).toBe("—");
+    expect(connectionMode({ phase: "Agente Financiero Finan (promo-hardening)" }).label).toBe("—");
+    expect(connectionMode({}).mode).toBe("unknown");
+    expect(connectionMode(null).label).toBe("—");
+    expect(connectionMode(undefined).mode).toBe("unknown");
   });
 });

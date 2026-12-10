@@ -8,7 +8,7 @@ import { UserSettings, fetchSettings, saveSettings } from "../lib/useShellData";
 import { currentCycle, rangeLabel } from "../lib/billingCycle";
 import { hasPermission, requestPermission, simulateBankNotification, resendActive, postTestNotificationVisible } from "../native/NotificationListener";
 import { countTransactions, confirmMessage, cleanAllTransactions, cleanSummary } from "../lib/cleanBase";
-import { healthBadge } from "../lib/healthBadge";
+import { healthBadge, connectionMode } from "../lib/healthBadge";
 
 export function Config({ devMode, setDevMode, onNavigate, onReload, settings, onCycleChange }: {
   devMode: boolean;
@@ -128,7 +128,7 @@ export function Config({ devMode, setDevMode, onNavigate, onReload, settings, on
             )}
             <Text style={s.row}>Versión: {health.version}</Text>
             <Text style={s.row}>Fase: {health.phase}</Text>
-            <Text style={s.row}>Modo: {health.phase?.includes("mock") ? "Mock" : "Supabase real"}</Text>
+            <Text style={s.row}>Modo: {connectionMode(health).label}</Text>
           </>
         ) : error ? (
           <Text style={{ color: C.negative, marginTop: 8 }}>{error}</Text>

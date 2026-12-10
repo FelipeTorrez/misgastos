@@ -14,6 +14,11 @@
 
 export type HealthTone = "ok" | "degraded" | "unknown";
 
+export type ConnectionMode = {
+  label: string;
+  mode: "mock" | "supabase" | "unknown";
+};
+
 export type HealthBadge = {
   label: string;
   tone: HealthTone;
@@ -48,4 +53,20 @@ export function healthBadge(h: any): HealthBadge {
     tone: "degraded",
     detail: problems.length > 0 ? problems.join(", ") : null,
   };
+}
+
+/**
+ * Modo de conexión que reporta el backend (`mode` en `/health`).
+ *
+ * Antes la pantalla infería el modo con `health.phase?.includes("mock")`, pero
+ * `phase` es un texto de producto ("Agente Financiero Finan...") y jamás
+ * contiene "mock": con isMockMode activo igual decía "Supabase real".
+ *
+ * Sin el campo se devuelve "—": un backend viejo en Railway puede no exponerlo
+ * todavía y adivinar sería peor que no afirmar nada.
+ */
+export function connectionMode(h: any): ConnectionMode {
+  if (h?.mode === "mock") return { label: "Mock (sin Supabase)", mode: "mock" };
+  if (h?.mode === "supabase") return { label: "Supabase", mode: "supabase" };
+  return { label: "—", mode: "unknown" };
 }
