@@ -14,6 +14,7 @@ import { fmtCLP, budgetDetailLabel } from "../lib/format";
 import { cycleDays, prevRange } from "../lib/billingCycle";
 import { cyclePace } from "../lib/pace";
 import { copyPrevPlan } from "../lib/copyPrev";
+import { budgetableCats } from "../lib/budgetable";
 
 export function Presupuesto({ budgets, cats, month, onRefresh, rangeActive, range, onGoMonth }: {
   budgets: Budget[];
@@ -35,7 +36,7 @@ export function Presupuesto({ budgets, cats, month, onRefresh, rangeActive, rang
   const hasPrev = (prevLimits ?? 0) > 0;
 
   const notify = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2800); };
-  const expenseCats = cats.filter(c => c.type === "expense");
+  const budgetCats = budgetableCats(cats);
   const cycleN = rangeActive && range ? cycleDays(range.from, range.to) : 0;
   const isCycle = budgets.some(b => b.period === "cycle");
   const cov = budgets.find(b => b.coveredDays != null && b.totalDays != null);
@@ -285,7 +286,7 @@ export function Presupuesto({ budgets, cats, month, onRefresh, rangeActive, rang
       <Sheet visible={configOpen} onClose={() => setConfigOpen(false)} title="Configurar límites">
         <Text style={s.hint}>{rangeActive ? "Elige una categoría y define su límite del ciclo" : "Elige una categoría y define su límite mensual"}</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.catScroll}>
-          {expenseCats.map(c => (
+          {budgetCats.map(c => (
             <TouchableOpacity
               key={c.id}
               style={[s.catChip, selectedId === c.id && s.catChipActive]}
