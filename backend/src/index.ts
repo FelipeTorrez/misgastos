@@ -63,6 +63,9 @@ app.get("/health", async () => ({
   status: schemaStatus.ok && configOk && configStatus.warnings.length === 0 ? "ok" : "degraded",
   version: "0.4.1-finan",
   phase: "Agente Financiero Finan (promo-hardening)",
+  // Modo de conexión efectivo. Mobile no puede inferirlo de `phase` (ese texto
+  // nunca dice "mock"): sin este campo la pantalla Config mentía.
+  mode: isMockMode ? "mock" : "supabase",
   schema: schemaStatus,
   config: configStatus,
   ai: aiStatus,
