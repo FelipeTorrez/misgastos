@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
 import { C, R, monthLabel } from "../../theme/tokens";
 import { MIcon } from "./MIcon";
 import { Sheet } from "./Sheet";
 import { shiftMonthStable, daysInMonth, DateRange } from "../../lib/billingCycle";
+import { todayYMD } from "../../lib/projection";
+import { pickerState } from "../../lib/datePickerState";
 
 const WEEK = ["L", "M", "M", "J", "V", "S", "D"];
 
@@ -23,9 +25,22 @@ export function DateRangePicker({ visible, onClose, initial, onApply }: {
   initial?: DateRange | null;
   onApply: (range: DateRange) => void;
 }) {
-  const [month, setMonth] = useState(() => (initial?.from ?? new Date().toISOString().slice(0, 7)).slice(0, 7));
-  const [start, setStart] = useState<string | null>(initial?.from ?? null);
-  const [end, setEnd] = useState<string | null>(initial?.to ?? null);
+  const [month, setMonth] = useState(() => pickerState(initial, todayYMD()).month);
+  const [start, setStart] = useState<string | null>(() => pickerState(initial, todayYMD()).start);
+  const [end, setEnd] = useState<string | null>(() => pickerState(initial, todayYMD()).end);
+
+  // El picker vive montado (App.tsx): re-sincroniza desde `initial` cada vez que
+  // se abre, para no reabrir con el mes/rango de la sesión anterior.
+  useEffect(() => {
+    if (!visible) return;
+    const next = pickerState(initial, todayYMD());
+    setMonth(next.month);
+    setStart(next.start);
+    setEnd(next.end);
+    // Solo al abrir: un `initial` nuevo mientras el Sheet está visible no debe
+    // pisar la selección en curso.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
 
   const [y, m] = month.split("-").map(Number);
   const dim = daysInMonth(y!, m!);
