@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { API_URL } from "./supabase";
 import { fetchCategories, Category } from "./categories";
-import { prevRange } from "./billingCycle";
-import { shiftMonth } from "../theme/tokens";
+import { comparablePrevWindow } from "./comparablePrev";
+import { todayYMD } from "./projection";
 import {
   ShellStatus,
   combineShellStatuses,
@@ -66,12 +66,10 @@ function budgetsQuery(p: Period): string {
   if (p.type === "month") return `month=${p.month}-01`;
   return `from=${p.from}&to=${p.to}`;
 }
-function prevBalanceQuery(p: Period): string {
-  if (p.type === "range") {
-    const prev = prevRange(p.from, p.to);
-    return `from=${prev.from}&to=${prev.to}`;
-  }
-  return `month=${shiftMonth(p.month, -1)}`;
+function prevBalanceQuery(p: Period): string | null {
+  const prev = comparablePrevWindow(p, todayYMD());
+  if (!prev) return null;
+  return `from=${prev.from}&to=${prev.to}`;
 }
 
 /**
@@ -94,6 +92,7 @@ export function useShellData(period: Period): ShellData {
 
   const load = useCallback(async (p: Period) => {
     setLoading(true);
+    const prevQuery = prevBalanceQuery(p);
     try {
       const [b, t, bd, pb] = await Promise.all([
         (async (): Promise<{ status: ShellStatus; data: any }> => {
@@ -122,8 +121,9 @@ export function useShellData(period: Period): ShellData {
           } catch (e) { return { status: statusFromRejection(e), data: null }; }
         })(),
         (async (): Promise<{ status: ShellStatus; data: any }> => {
+          if (!prevQuery) return { status: { ok: true }, data: null };
           try {
-            const r = await fetch(`${API_URL}/v1/balance?${prevBalanceQuery(p)}`);
+            const r = await fetch(`${API_URL}/v1/balance?${prevQuery}`);
             if (!r.ok) return { status: statusFromHttp(r.status, await r.json().catch(() => undefined)), data: null };
             return { status: { ok: true }, data: await r.json().catch(() => null) };
           } catch (e) { return { status: statusFromRejection(e), data: null }; }
@@ -149,7 +149,8 @@ export function useShellData(period: Period): ShellData {
         setTxsLimit(typeof t.data.limit === "number" ? t.data.limit : 100);
       }
       if (bd.status.ok && Array.isArray(bd.data)) setBudgets(bd.data);
-      if (pb.status.ok && pb.data && typeof pb.data.expense === "number") setPrevExpense(pb.data.expense);
+      if (prevQuery && pb.status.ok && pb.data && typeof pb.data.expense === "number") setPrevExpense(pb.data.expense);
+      else if (!prevQuery) setPrevExpense(null);
     } catch {}
     setLoading(false);
   }, []);

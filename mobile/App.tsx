@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, AppState } from "react-native";
 import { C } from "./src/theme/tokens";
-import { monthLabel, shiftMonth } from "./src/theme/tokens";
 import { MIcon } from "./src/components/ui/MIcon";
 import { Sheet } from "./src/components/ui/Sheet";
 import { PeriodPager } from "./src/components/ui/PeriodPager";
@@ -15,7 +14,9 @@ import { IASheet } from "./src/components/ui/IASheet";
 import { hasPermission, startListening, setApiUrl, flushQueue, resendActive } from "./src/native/NotificationListener";
 import { API_URL } from "./src/lib/supabase";
 import { useShellData, fetchSettings, saveSettings, Period, UserSettings } from "./src/lib/useShellData";
-import { currentCycle, DateRange, prevRange, rangeLabel, daysInMonth } from "./src/lib/billingCycle";
+import { currentCycle, DateRange, rangeLabel, daysInMonth } from "./src/lib/billingCycle";
+import { comparablePrevWindow } from "./src/lib/comparablePrev";
+import { todayYMD } from "./src/lib/projection";
 import { dailyExpenseSeries } from "./src/lib/sparkline";
 import { Categorias } from "./src/screens/Categorias";
 import { Movimientos } from "./src/screens/Movimientos";
@@ -150,9 +151,8 @@ export default function App() {
     const to = `${period.month}-${String(daysInMonth(y!, m!)).padStart(2, "0")}`;
     return dailyExpenseSeries(txs, { from: `${period.month}-01`, to }, { maxPoints: 20 });
   }, [txs, period]);
-  const prevLabel = period.type === "range"
-    ? rangeLabel(prevRange(period.from, period.to))
-    : monthLabel(shiftMonth(period.month, -1));
+  const prevWindow = comparablePrevWindow(period, todayYMD());
+  const prevLabel = prevWindow ? rangeLabel(prevWindow) : null;
   const cycleEnabled = settings?.billing_cycle_enabled === true;
   const cycleRange = cycleEnabled && settings ? currentCycle(settings.billing_cycle_day) : null;
 
